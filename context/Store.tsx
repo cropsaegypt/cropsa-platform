@@ -4202,7 +4202,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       approvedAmount: Number(appData.approvedAmount) || 0,
       usedAmount: 0,
       monthlyInstallment: monthlyInst,
-      status: appData.status || ApplicationStatus.RECEIVED,
+      status: appData.status || ApplicationStatus.CLIENT_CONTACTED_EXPLAINED,
       salesmanName: appData.salesmanName || undefined,
       salesmanId: appData.salesmanId || undefined,
       documentLink: appData.documentLink || '',

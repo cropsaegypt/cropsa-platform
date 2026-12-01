@@ -57,7 +57,7 @@ import { BulkApplicationsImportModal } from '../components/BulkApplicationsImpor
 import { InternalInstallmentCalculatorModal } from '../components/InternalInstallmentCalculatorModal';
 import { InternalInboxModal } from '../components/InternalInboxModal';
 import { exportApplicationsToExcel, generateApplicationsSampleTemplate } from '../utils/applicationExcel';
-import { getApplicationSlaStatus } from '../utils/businessDays';
+import { getApplicationSlaStatus, getQuickFollowUpShortcuts } from '../utils/businessDays';
 
 const REJECTION_REASONS = [
   "درجة الائتمان منخفضة جداً",
@@ -74,6 +74,8 @@ const actionLabels: Record<string, string> = {
   'ASSIGNED': 'تم التعيين',
   'RECEIVED': 'تأكيد الاستلام',
   'UPDATED': 'تحديث بيانات',
+  'FOLLOW_UP': 'جدولة متابعة',
+  'FOLLOW_UP_DONE': 'إتمام المتابعة',
   'COMMISSION_DEDUCTED': 'خصم عمولة',
   ...STATUS_ARABIC
 };
@@ -191,13 +193,23 @@ export const Applications: React.FC = () => {
 
   // Unified Client Updates & Credit Stage state
   const [updateNoteText, setUpdateNoteText] = useState('');
-  const [updateStageStatus, setUpdateStageStatus] = useState<ApplicationStatus>(ApplicationStatus.RECEIVED);
+  const [updateStageStatus, setUpdateStageStatus] = useState<ApplicationStatus>(ApplicationStatus.CLIENT_CONTACTED_EXPLAINED);
   const [updateRejectionReason, setUpdateRejectionReason] = useState<string>(REJECTION_REASONS[0]);
   const [customRejectionReason, setCustomRejectionReason] = useState<string>('');
   const [updateApprovedAmount, setUpdateApprovedAmount] = useState<number>(0);
   const [isSavingClientUpdate, setIsSavingClientUpdate] = useState<boolean>(false);
   const [clientUpdateError, setClientUpdateError] = useState<string>('');
   const [clientUpdateSuccess, setClientUpdateSuccess] = useState<string>('');
+
+  // Follow-up scheduling & Agenda state
+  const [markFollowUp, setMarkFollowUp] = useState<boolean>(false);
+  const [followUpMode, setFollowUpMode] = useState<'NOW' | 'SCHEDULED'>('NOW');
+  const [followUpDateInput, setFollowUpDateInput] = useState<string>('');
+  const [followUpTimeInput, setFollowUpTimeInput] = useState<string>('12:00');
+  const [followUpNoteInput, setFollowUpNoteInput] = useState<string>('');
+  const [showFollowUpAgenda, setShowFollowUpAgenda] = useState<boolean>(false);
+  const [agendaTab, setAgendaTab] = useState<'ALL' | 'TODAY_OVERDUE' | 'UPCOMING'>('ALL');
+  const [historyStageFilter, setHistoryStageFilter] = useState<string>('ALL');
 
   useEffect(() => {
     if (selectedApp) {
@@ -208,6 +220,20 @@ export const Applications: React.FC = () => {
       setUpdateNoteText('');
       setClientUpdateError('');
       setClientUpdateSuccess('');
+      setMarkFollowUp(selectedApp.status === ApplicationStatus.COMPANY_FOLLOW_UP || !!selectedApp.needsFollowUp);
+      setFollowUpMode(selectedApp.followUpType || 'NOW');
+      if (selectedApp.followUpDate) {
+        const d = new Date(selectedApp.followUpDate);
+        if (!isNaN(d.getTime())) {
+          setFollowUpDateInput(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
+          setFollowUpTimeInput(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`);
+        }
+      } else {
+        setFollowUpDateInput('');
+        setFollowUpTimeInput('12:00');
+      }
+      setFollowUpNoteInput(selectedApp.followUpNote || '');
+      setHistoryStageFilter('ALL');
     }
   }, [selectedApp?.id]);
 
@@ -540,9 +566,10 @@ export const Applications: React.FC = () => {
 
     const trimmedNote = updateNoteText.trim();
     const stageChanged = updateStageStatus !== selectedApp.status;
+    const isFollowUpEnabled = markFollowUp || updateStageStatus === ApplicationStatus.COMPANY_FOLLOW_UP;
 
-    if (!trimmedNote && !stageChanged) {
-      setClientUpdateError('يرجى كتابة تحديث أو تغيير مرحلة الائتمان قبل الحفظ.');
+    if (!trimmedNote && !stageChanged && !isFollowUpEnabled) {
+      setClientUpdateError('يرجى كتابة تحديث أو تغيير مرحلة الائتمان أو تحديد متابعة قبل الحفظ.');
       return;
     }
 
@@ -558,6 +585,24 @@ export const Applications: React.FC = () => {
       }
     }
 
+    let computedFollowUpDate: string | undefined;
+    if (isFollowUpEnabled) {
+      if (followUpMode === 'SCHEDULED') {
+        if (!followUpDateInput) {
+          setClientUpdateError('يرجى اختيار تاريخ ميعاد المتابعة أو اختيار أحد الاختصارات.');
+          return;
+        }
+        const parsed = new Date(`${followUpDateInput}T${followUpTimeInput || '12:00'}:00`);
+        if (isNaN(parsed.getTime())) {
+          setClientUpdateError('تاريخ ميعاد المتابعة غير صالح.');
+          return;
+        }
+        computedFollowUpDate = parsed.toISOString();
+      } else {
+        computedFollowUpDate = new Date().toISOString();
+      }
+    }
+
     setIsSavingClientUpdate(true);
     try {
       const nowStr = new Date().toISOString();
@@ -568,6 +613,12 @@ export const Applications: React.FC = () => {
       }
       if (updateStageStatus === ApplicationStatus.REJECTED && finalRejectionReason) {
         commentParts.push(`❌ سبب الرفض: ${finalRejectionReason}`);
+      }
+      if (isFollowUpEnabled && computedFollowUpDate) {
+        const formattedFu = followUpMode === 'NOW'
+          ? 'متابعة فورية الآن'
+          : new Date(computedFollowUpDate).toLocaleString('ar-EG', { weekday: 'long', year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+        commentParts.push(`📅 ميعاد المتابعة: ${formattedFu}${followUpNoteInput.trim() ? ` (${followUpNoteInput.trim()})` : ''}`);
       }
       if (trimmedNote) {
         commentParts.push(trimmedNote);
@@ -586,7 +637,7 @@ export const Applications: React.FC = () => {
       };
 
       const historyEntry = {
-        action: stageChanged ? updateStageStatus : 'UPDATED',
+        action: stageChanged ? updateStageStatus : (isFollowUpEnabled ? 'FOLLOW_UP' : 'UPDATED'),
         timestamp: nowStr,
         performedBy: currentUser.id,
         performedByName: currentUser.name,
@@ -598,6 +649,17 @@ export const Applications: React.FC = () => {
         comments: [...(selectedApp.comments || []), newComment],
         history: [historyEntry, ...(selectedApp.history || [])]
       };
+
+      if (isFollowUpEnabled) {
+        updates.needsFollowUp = true;
+        updates.followUpType = followUpMode;
+        updates.followUpDate = computedFollowUpDate;
+        updates.followUpNote = followUpNoteInput.trim() || trimmedNote || undefined;
+        updates.followUpBy = currentUser.id;
+        updates.followUpByName = currentUser.name;
+      } else if (selectedApp.needsFollowUp && !markFollowUp) {
+        updates.needsFollowUp = false;
+      }
 
       if (stageChanged || updateStageStatus === ApplicationStatus.REJECTED || updateStageStatus === ApplicationStatus.APPROVED) {
         updates.status = updateStageStatus;
@@ -671,6 +733,8 @@ export const Applications: React.FC = () => {
 
   const getStatusColor = (status: ApplicationStatus) => {
       switch(status) {
+          case ApplicationStatus.CLIENT_CONTACTED_EXPLAINED: return 'bg-indigo-50 text-indigo-700 border-indigo-200';
+          case ApplicationStatus.COMPANY_FOLLOW_UP: return 'bg-purple-50 text-purple-700 border-purple-200';
           case ApplicationStatus.APPROVED: return 'bg-emerald-50 text-emerald-700 border-emerald-200';
           case ApplicationStatus.REJECTED: return 'bg-rose-50 text-rose-700 border-rose-200';
           case ApplicationStatus.AMOUNT_TRANSFERRED: return 'bg-blue-600 text-white border-blue-600';
@@ -681,6 +745,8 @@ export const Applications: React.FC = () => {
   };
 
   const companyStatuses = [
+      ApplicationStatus.CLIENT_CONTACTED_EXPLAINED,
+      ApplicationStatus.COMPANY_FOLLOW_UP,
       ApplicationStatus.PAPER_REVIEW,
       ApplicationStatus.ADDITIONAL_PAPERS,
       ApplicationStatus.ISCORE_CHECK,
@@ -691,6 +757,32 @@ export const Applications: React.FC = () => {
       ApplicationStatus.CANCELLED_BY_CLIENT,
       ApplicationStatus.AMOUNT_TRANSFERRED
   ];
+
+  const followUpAgendaApps = React.useMemo(() => {
+    return applications
+      .filter(app => app.needsFollowUp || app.status === ApplicationStatus.COMPANY_FOLLOW_UP)
+      .sort((a, b) => {
+        const ta = a.followUpDate ? new Date(a.followUpDate).getTime() : 0;
+        const tb = b.followUpDate ? new Date(b.followUpDate).getTime() : 0;
+        return ta - tb;
+      });
+  }, [applications]);
+
+  const handleMarkFollowUpDone = async (app: Application) => {
+    const nowStr = new Date().toISOString();
+    const historyEntry = {
+      action: 'FOLLOW_UP_DONE',
+      timestamp: nowStr,
+      performedBy: currentUser.id,
+      performedByName: currentUser.name,
+      details: `✅ تم تنفيذ وإتمام المتابعة المجدولة للعميل`
+    };
+    await updateApplication(app.id, {
+      needsFollowUp: false,
+      lastStageDate: nowStr,
+      history: [historyEntry, ...(app.history || [])]
+    });
+  };
 
   const availableStatuses = (currentUser.role === Role.ADMIN || currentUser.role === Role.SUPER_ADMIN)
     ? Object.values(ApplicationStatus)
@@ -726,6 +818,21 @@ export const Applications: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2 self-stretch sm:self-auto font-mono text-xs flex-wrap">
+            <button
+              type="button"
+              onClick={() => setShowFollowUpAgenda(true)}
+              className="bg-purple-600 hover:bg-purple-700 text-white px-3.5 py-1.5 rounded-xl font-bold shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer relative"
+              title="أجندة ومواعيد متابعات الحالات"
+            >
+              <Calendar className="h-4 w-4 text-white" />
+              <span className="font-sans">أجندة المتابعات</span>
+              {followUpAgendaApps.length > 0 && (
+                <span className="bg-amber-400 text-purple-950 text-[10px] font-black px-1.5 py-0.2 rounded-full">
+                  {followUpAgendaApps.length}
+                </span>
+              )}
+            </button>
+
             <button
               type="button"
               onClick={() => setShowInboxModal(true)}
@@ -1196,6 +1303,11 @@ export const Applications: React.FC = () => {
                         ⚠️ مطلوب تحديث
                       </span>
                     )}
+                    {app.needsFollowUp && (
+                      <span className="bg-purple-100 text-purple-800 border border-purple-300 text-[10px] font-bold px-1.5 py-0.2 rounded flex items-center gap-1">
+                        📅 {app.followUpType === 'NOW' ? 'متابعة الآن' : (app.followUpDate ? `متابعة: ${new Date(app.followUpDate).toLocaleDateString('ar-EG', { weekday: 'short', month: 'short', day: 'numeric' })}` : 'متابعة')}
+                      </span>
+                    )}
                   </div>
                   <p className="text-xs text-slate-500 font-mono mt-0.5">{app.clientNationalId}</p>
                   <div className="flex items-center gap-1.5 mt-1 flex-wrap">
@@ -1380,6 +1492,11 @@ export const Applications: React.FC = () => {
                       {app.needsUpdate && (
                         <span className="bg-orange-100 text-orange-800 border border-orange-300 text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-1 animate-pulse" title="مطلوب تحديث واستكمال الأوراق والبيانات من رافع الطلب">
                           ⚠️ مطلوب تحديث
+                        </span>
+                      )}
+                      {app.needsFollowUp && (
+                        <span className="bg-purple-100 text-purple-800 border border-purple-300 text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-1" title={app.followUpNote || 'حالة محددة للمتابعة'}>
+                          📅 {app.followUpType === 'NOW' ? 'متابعة الآن' : (app.followUpDate ? `متابعة: ${new Date(app.followUpDate).toLocaleDateString('ar-EG', { weekday: 'short', month: 'short', day: 'numeric' })}` : 'متابعة')}
                         </span>
                       )}
                     </div>
@@ -1980,7 +2097,11 @@ export const Applications: React.FC = () => {
                            className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-900 focus:ring-2 focus:ring-crobsa-500 outline-none"
                            value={updateStageStatus}
                            onChange={(e) => {
-                             setUpdateStageStatus(e.target.value as ApplicationStatus);
+                             const nextSt = e.target.value as ApplicationStatus;
+                             setUpdateStageStatus(nextSt);
+                             if (nextSt === ApplicationStatus.COMPANY_FOLLOW_UP) {
+                               setMarkFollowUp(true);
+                             }
                              setClientUpdateError('');
                            }}
                          >
@@ -2006,6 +2127,119 @@ export const Applications: React.FC = () => {
                          </div>
                        )}
                      </div>
+
+                     {/* Toggle Follow-Up Mark on ANY Stage */}
+                     <div className="pt-1">
+                       <label className="inline-flex items-center gap-2 cursor-pointer select-none bg-purple-50 hover:bg-purple-100/80 border border-purple-200 px-3 py-2 rounded-xl text-xs font-bold text-purple-900 transition-colors">
+                         <input
+                           type="checkbox"
+                           checked={markFollowUp || updateStageStatus === ApplicationStatus.COMPANY_FOLLOW_UP}
+                           onChange={(e) => setMarkFollowUp(e.target.checked)}
+                           className="rounded border-purple-300 text-purple-600 focus:ring-purple-500"
+                         />
+                         <span>🔖 وضع علامة متابعة وتحديد ميعاد متابعة على هذه الحالة</span>
+                       </label>
+                     </div>
+
+                     {(markFollowUp || updateStageStatus === ApplicationStatus.COMPANY_FOLLOW_UP) && (
+                       <div className="bg-purple-50/90 border border-purple-300 rounded-xl p-4 space-y-3 animate-in fade-in">
+                         <div className="flex items-center justify-between flex-wrap gap-2">
+                           <span className="text-xs font-black text-purple-950 flex items-center gap-1.5">
+                             <Calendar className="h-4 w-4 text-purple-700" />
+                             <span>ميعاد المتابعة مع العميل</span>
+                           </span>
+                           <div className="flex items-center gap-1.5 bg-white p-1 rounded-lg border border-purple-200">
+                             <button
+                               type="button"
+                               onClick={() => setFollowUpMode('NOW')}
+                               className={`px-3 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                                 followUpMode === 'NOW'
+                                   ? 'bg-purple-600 text-white shadow-xs'
+                                   : 'text-purple-800 hover:bg-purple-50'
+                               }`}
+                             >
+                               ⚡ هتابع دلوقتي
+                             </button>
+                             <button
+                               type="button"
+                               onClick={() => setFollowUpMode('SCHEDULED')}
+                               className={`px-3 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                                 followUpMode === 'SCHEDULED'
+                                   ? 'bg-purple-600 text-white shadow-xs'
+                                   : 'text-purple-800 hover:bg-purple-50'
+                               }`}
+                             >
+                               📅 ميعاد آخر
+                             </button>
+                           </div>
+                         </div>
+
+                         {followUpMode === 'SCHEDULED' && (
+                           <div className="space-y-3">
+                             <div>
+                               <p className="text-[11px] font-bold text-purple-800 mb-1.5">اختصارات المواعيد السريعة:</p>
+                               <div className="flex flex-wrap gap-1.5">
+                                 {getQuickFollowUpShortcuts().map((sc) => {
+                                   const isSelected = followUpDateInput === sc.dateStr && followUpTimeInput === sc.timeStr;
+                                   return (
+                                     <button
+                                       key={sc.id}
+                                       type="button"
+                                       onClick={() => {
+                                         setFollowUpDateInput(sc.dateStr);
+                                         setFollowUpTimeInput(sc.timeStr);
+                                         setClientUpdateError('');
+                                       }}
+                                       className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                                         isSelected
+                                           ? 'bg-purple-700 text-white border-purple-700 shadow-xs'
+                                           : 'bg-white text-purple-900 border-purple-200 hover:bg-purple-100'
+                                       }`}
+                                     >
+                                       {sc.label}
+                                     </button>
+                                   );
+                                 })}
+                               </div>
+                             </div>
+
+                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                               <div>
+                                 <label className="block text-[11px] font-bold text-purple-900 mb-1">تاريخ المتابعة</label>
+                                 <input
+                                   type="date"
+                                   value={followUpDateInput}
+                                   onChange={(e) => {
+                                     setFollowUpDateInput(e.target.value);
+                                     setClientUpdateError('');
+                                   }}
+                                   className="w-full bg-white border border-purple-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 focus:ring-2 focus:ring-purple-500 outline-none"
+                                 />
+                               </div>
+                               <div>
+                                 <label className="block text-[11px] font-bold text-purple-900 mb-1">وقت المتابعة</label>
+                                 <input
+                                   type="time"
+                                   value={followUpTimeInput}
+                                   onChange={(e) => setFollowUpTimeInput(e.target.value)}
+                                   className="w-full bg-white border border-purple-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 focus:ring-2 focus:ring-purple-500 outline-none"
+                                 />
+                               </div>
+                             </div>
+                           </div>
+                         )}
+
+                         <div>
+                           <input
+                             type="text"
+                             placeholder="ملاحظة لميعاد المتابعة (اختياري)..."
+                             value={followUpNoteInput}
+                             onChange={(e) => setFollowUpNoteInput(e.target.value)}
+                             className="w-full bg-white border border-purple-200 rounded-xl px-3 py-2 text-xs font-medium text-slate-900 focus:ring-2 focus:ring-purple-500 outline-none"
+                           />
+                         </div>
+                       </div>
+                     )}
 
                      {updateStageStatus === ApplicationStatus.REJECTED && (
                        <div className="bg-rose-50 border border-rose-300 rounded-xl p-4 space-y-3 animate-in fade-in">
@@ -2371,18 +2605,53 @@ export const Applications: React.FC = () => {
             {!isEditing && (
                 <div className="w-full md:w-80 bg-slate-50 border-r border-gray-200 overflow-y-auto border-t md:border-t-0 md:border-r-0 md:border-l">
                 <div className="p-6">
-                    <h4 className="text-sm font-bold text-gray-900 mb-8 flex items-center justify-center">
+                    <h4 className="text-sm font-bold text-gray-900 mb-3 flex items-center justify-center">
                     <History className="h-4 w-4 ml-2 text-gray-500" />
                     سجل النشاطات
                     </h4>
+
+                    {/* Stage / Action Filter in Sidebar History */}
+                    <div className="mb-6">
+                      <select
+                        value={historyStageFilter}
+                        onChange={(e) => setHistoryStageFilter(e.target.value)}
+                        className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 focus:ring-2 focus:ring-crobsa-500 outline-none"
+                      >
+                        <option value="ALL">جميع المراحل والنشاطات ({(selectedApp.history || []).length})</option>
+                        <option value="UPDATED">التحديثات الكتابية فقط</option>
+                        <option value="FOLLOW_UP">المتابعات والمواعيد</option>
+                        {Object.values(ApplicationStatus).map(st => (
+                          <option key={st} value={st}>{STATUS_ARABIC[st] || st}</option>
+                        ))}
+                        <option value="ASSIGNED">تعيين الشركات</option>
+                        <option value="CREATED">إنشاء الطلب</option>
+                      </select>
+                    </div>
                     
                     <div className="relative px-2">
                     {/* Timeline line */}
                     <div className="absolute right-4 top-0 bottom-0 w-0.5 bg-gray-200"></div>
 
-                    {(selectedApp.history || [])
+                    {(() => {
+                      const filteredHistory = (selectedApp.history || [])
                         .filter(item => !(currentUser.role === Role.INSTALLMENT_COMPANY && item.action === 'COMMISSION_DEDUCTED'))
-                        .map((item, idx) => (
+                        .filter(item => {
+                          if (historyStageFilter === 'ALL') return true;
+                          if (historyStageFilter === 'FOLLOW_UP') {
+                            return item.action === 'FOLLOW_UP' || item.action === 'FOLLOW_UP_DONE' || item.action === ApplicationStatus.COMPANY_FOLLOW_UP;
+                          }
+                          return item.action === historyStageFilter;
+                        });
+
+                      if (filteredHistory.length === 0) {
+                        return (
+                          <div className="text-center py-6 bg-white rounded-xl border border-dashed border-slate-200 text-xs text-slate-400 relative z-10">
+                            لا توجد نشاطات مطابقة لهذه المرحلة
+                          </div>
+                        );
+                      }
+
+                      return filteredHistory.map((item, idx) => (
                         <div key={idx} className="relative mb-6 pr-10">
                         <div className="absolute right-0 top-0 w-8 h-8 rounded-full bg-blue-500 border-4 border-slate-50 z-10 flex items-center justify-center shadow-sm">
                             <Clock className="w-4 h-4 text-white" />
@@ -2408,7 +2677,8 @@ export const Applications: React.FC = () => {
                             </div>
                         </div>
                         </div>
-                    ))}
+                      ));
+                    })()}
                     </div>
                 </div>
                 </div>
@@ -2481,6 +2751,156 @@ export const Applications: React.FC = () => {
           isOpen={showBulkImportAppsModal}
           onClose={() => setShowBulkImportAppsModal(false)}
         />
+      )}
+
+      {/* Case Follow-Ups Agenda Modal (أجندة متابعات الحالة) */}
+      {showFollowUpAgenda && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-in fade-in" dir="rtl">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[85vh] flex flex-col overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-gradient-to-r from-purple-900 to-indigo-900 text-white">
+              <div className="flex items-center gap-3">
+                <span className="p-2 bg-white/10 rounded-xl">
+                  <Calendar className="h-5 w-5 text-amber-300" />
+                </span>
+                <div>
+                  <h3 className="text-lg font-black">أجندة متابعات الحالة</h3>
+                  <p className="text-xs text-purple-200">جدول مواعيد المتابعة الفورية والمجدولة لكافة الحالات ({followUpAgendaApps.length})</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowFollowUpAgenda(false)}
+                className="p-2 hover:bg-white/10 rounded-full transition-colors cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="p-4 border-b border-slate-100 bg-slate-50 flex items-center gap-2 flex-wrap">
+              {[
+                { id: 'ALL', label: `الكل (${followUpAgendaApps.length})` },
+                { id: 'TODAY_OVERDUE', label: 'متابعة اليوم / فورية / متأخرة' },
+                { id: 'UPCOMING', label: 'مواعيد قادمة' }
+              ].map(tab => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setAgendaTab(tab.id as any)}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                    agendaTab === tab.id
+                      ? 'bg-purple-600 text-white shadow-xs'
+                      : 'bg-white text-slate-700 border border-slate-200 hover:bg-purple-50'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-3">
+              {(() => {
+                const now = new Date();
+                const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59).getTime();
+
+                const list = followUpAgendaApps.filter(app => {
+                  if (agendaTab === 'ALL') return true;
+                  const t = app.followUpDate ? new Date(app.followUpDate).getTime() : 0;
+                  if (agendaTab === 'TODAY_OVERDUE') {
+                    return app.followUpType === 'NOW' || !app.followUpDate || t <= endOfToday;
+                  }
+                  return app.followUpType === 'SCHEDULED' && t > endOfToday;
+                });
+
+                if (list.length === 0) {
+                  return (
+                    <div className="text-center py-12 text-slate-400 text-sm">
+                      لا توجد متابعات مسجلة في هذا القسم حالياً
+                    </div>
+                  );
+                }
+
+                return list.map(app => {
+                  const fuTime = app.followUpDate ? new Date(app.followUpDate).getTime() : 0;
+                  const isOverdue = app.followUpType === 'SCHEDULED' && fuTime > 0 && fuTime < now.getTime();
+                  return (
+                    <div
+                      key={app.id}
+                      className={`p-4 rounded-2xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                        isOverdue
+                          ? 'bg-rose-50/70 border-rose-200'
+                          : 'bg-white border-slate-200 hover:border-purple-300'
+                      }`}
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-black text-sm text-slate-900">{app.clientName}</span>
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${getStatusColor(app.status)}`}>
+                            {STATUS_ARABIC[app.status] || app.status}
+                          </span>
+                          {app.followUpType === 'NOW' ? (
+                            <span className="bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10px] font-bold px-2 py-0.5 rounded-lg">
+                              ⚡ متابعة الآن
+                            </span>
+                          ) : app.followUpDate ? (
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-lg border ${
+                              isOverdue
+                                ? 'bg-rose-600 text-white border-rose-600'
+                                : 'bg-purple-100 text-purple-800 border-purple-300'
+                            }`}>
+                              📅 {new Date(app.followUpDate).toLocaleString('ar-EG', { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                              {isOverdue ? ' (متأخر)' : ''}
+                            </span>
+                          ) : null}
+                        </div>
+
+                        <div className="flex items-center gap-3 text-xs text-slate-600 flex-wrap">
+                          {app.phoneNumber && (
+                            <a href={`tel:${app.phoneNumber}`} className="flex items-center gap-1 text-blue-600 hover:underline font-mono">
+                              <Phone className="h-3 w-3" />
+                              {app.phoneNumber}
+                            </a>
+                          )}
+                          <span className="font-bold text-slate-700">{app.requestedAmount?.toLocaleString()} ج.م</span>
+                          {app.followUpByName && (
+                            <span className="text-[11px] text-slate-500">المسؤول: {app.followUpByName}</span>
+                          )}
+                        </div>
+
+                        {app.followUpNote && (
+                          <p className="text-xs text-purple-900 bg-purple-50/80 border border-purple-100 rounded-lg px-2.5 py-1.5">
+                            {app.followUpNote}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowFollowUpAgenda(false);
+                            setSelectedApp(app);
+                            setIsEditing(false);
+                          }}
+                          className="bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 px-3 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                        >
+                          تحديث الحالة
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleMarkFollowUpDone(app)}
+                          className="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-xl text-xs font-bold transition-colors flex items-center gap-1 shadow-xs cursor-pointer"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          <span>تمت المتابعة</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Delete Application Confirmation Modal - Admin Only */}

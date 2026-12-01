@@ -112,3 +112,54 @@ export function getApplicationSlaStatus(app: Application, now: Date = new Date()
     isRedAlert: isOver5BusinessDays || isStaleNoDailyUpdate,
   };
 }
+
+export interface FollowUpShortcut {
+  id: string;
+  label: string;
+  dateStr: string; // YYYY-MM-DD
+  timeStr: string; // HH:mm
+}
+
+const toLocalYMD = (d: Date): string => {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+const toLocalHM = (d: Date): string => {
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+};
+
+/**
+ * Generates quick Arabic scheduling shortcuts relative to `now`
+ * (e.g. بعد ساعتين، بكرا، بعد بكرا، يوم الخميس، الأحد القادم، بعد أسبوع).
+ */
+export function getQuickFollowUpShortcuts(now: Date = new Date()): FollowUpShortcut[] {
+  const inTwoHours = new Date(now.getTime() + 2 * 60 * 60 * 1000);
+
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const afterTomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 2);
+
+  // Upcoming Thursday (day 4)
+  const daysToThu = (4 - now.getDay() + 7) % 7 || 7;
+  const nextThursday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + daysToThu);
+
+  // Upcoming Sunday (day 0)
+  const daysToSun = (0 - now.getDay() + 7) % 7 || 7;
+  const nextSunday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + daysToSun);
+
+  const nextWeek = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7);
+
+  return [
+    { id: '2h', label: 'اليوم (+ساعتين)', dateStr: toLocalYMD(inTwoHours), timeStr: toLocalHM(inTwoHours) },
+    { id: 'tomorrow', label: 'بكرا', dateStr: toLocalYMD(tomorrow), timeStr: '11:00' },
+    { id: 'after_tomorrow', label: 'بعد بكرا', dateStr: toLocalYMD(afterTomorrow), timeStr: '11:00' },
+    { id: 'thursday', label: 'يوم الخميس', dateStr: toLocalYMD(nextThursday), timeStr: '12:00' },
+    { id: 'sunday', label: 'الأحد القادم', dateStr: toLocalYMD(nextSunday), timeStr: '11:00' },
+    { id: 'week', label: 'بعد أسبوع', dateStr: toLocalYMD(nextWeek), timeStr: '11:00' },
+  ];
+}
+

@@ -23,6 +23,8 @@ export enum InstallmentCompanyStaffRole {
 }
 
 export enum ApplicationStatus {
+  CLIENT_CONTACTED_EXPLAINED = 'CLIENT_CONTACTED_EXPLAINED', // تم التواصل مع العميل وشرح البرنامج التمويلي
+  COMPANY_FOLLOW_UP = 'COMPANY_FOLLOW_UP', // متابعة مع العميل من الشركة
   PENDING_ADMIN = 'PENDING_ADMIN', // بانتظار توجيه الأدمن
   PENDING_REVIEW = 'PENDING_REVIEW', // بانتظار المراجعة
   RECEIVED = 'RECEIVED', // تم الاستلام من شركة التقسيط
@@ -39,7 +41,10 @@ export enum ApplicationStatus {
 }
 
 export const STATUS_ARABIC: Record<string, string> = {
+  [ApplicationStatus.CLIENT_CONTACTED_EXPLAINED]: 'تم التواصل مع العميل وشرح البرنامج التمويلي',
+  [ApplicationStatus.COMPANY_FOLLOW_UP]: 'متابعة مع العميل من الشركة',
   [ApplicationStatus.PENDING_ADMIN]: 'بانتظار الأدمن',
+  [ApplicationStatus.PENDING_REVIEW]: 'بانتظار المراجعة',
   [ApplicationStatus.RECEIVED]: 'طلب مستلم',
   [ApplicationStatus.PAPER_REVIEW]: 'مراجعة الأوراق',
   [ApplicationStatus.ADDITIONAL_PAPERS]: 'طلب أوراق إضافية',
@@ -48,12 +53,16 @@ export const STATUS_ARABIC: Record<string, string> = {
   [ApplicationStatus.CONTRACT_SIGNING]: 'توقيع العقود',
   [ApplicationStatus.APPROVED]: 'طلب معتمد',
   [ApplicationStatus.REJECTED]: 'مرفوض',
+  [ApplicationStatus.WITHDRAWN]: 'طلب مسحوب',
   [ApplicationStatus.CANCELLED_BY_CLIENT]: 'إلغاء من العميل',
   [ApplicationStatus.AMOUNT_TRANSFERRED]: 'تم تحويل المبلغ'
 };
 
 export const STATUS_ENGLISH: Record<string, string> = {
+  [ApplicationStatus.CLIENT_CONTACTED_EXPLAINED]: 'Client Contacted & Program Explained',
+  [ApplicationStatus.COMPANY_FOLLOW_UP]: 'Company Client Follow-Up',
   [ApplicationStatus.PENDING_ADMIN]: 'Pending Admin',
+  [ApplicationStatus.PENDING_REVIEW]: 'Pending Review',
   [ApplicationStatus.RECEIVED]: 'Received',
   [ApplicationStatus.PAPER_REVIEW]: 'Paper Review',
   [ApplicationStatus.ADDITIONAL_PAPERS]: 'Additional Papers Required',
@@ -62,6 +71,7 @@ export const STATUS_ENGLISH: Record<string, string> = {
   [ApplicationStatus.CONTRACT_SIGNING]: 'Contract Signing',
   [ApplicationStatus.APPROVED]: 'Approved',
   [ApplicationStatus.REJECTED]: 'Rejected',
+  [ApplicationStatus.WITHDRAWN]: 'Withdrawn',
   [ApplicationStatus.CANCELLED_BY_CLIENT]: 'Cancelled by Client',
   [ApplicationStatus.AMOUNT_TRANSFERRED]: 'Amount Transferred'
 };
@@ -682,6 +692,14 @@ export interface Application {
   programInterestRate?: number;
   programAdminFeePercent?: number;
   lastStageDate?: string;
+
+  // Follow-up & Scheduling
+  needsFollowUp?: boolean;
+  followUpType?: 'NOW' | 'SCHEDULED';
+  followUpDate?: string;
+  followUpNote?: string;
+  followUpBy?: string;
+  followUpByName?: string;
 
   // Branch Transfer Request (requested by Branch Manager to relocate case)
   branchTransferRequest?: {
