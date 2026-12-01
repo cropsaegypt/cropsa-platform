@@ -210,6 +210,7 @@ export const Applications: React.FC = () => {
   const [showFollowUpAgenda, setShowFollowUpAgenda] = useState<boolean>(false);
   const [agendaTab, setAgendaTab] = useState<'ALL' | 'TODAY_OVERDUE' | 'UPCOMING'>('ALL');
   const [historyStageFilter, setHistoryStageFilter] = useState<string>('ALL');
+  const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
 
   useEffect(() => {
     if (selectedApp) {
@@ -1261,7 +1262,161 @@ export const Applications: React.FC = () => {
         </div>
       </div>
 
-      {/* Applications List */}
+      {/* View Mode Switcher (Table / Kanban) */}
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="inline-flex items-center bg-white border border-slate-200 rounded-xl p-1 shadow-2xs">
+          <button
+            type="button"
+            onClick={() => setViewMode('list')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+              viewMode === 'list'
+                ? 'bg-slate-900 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <FileText className="h-3.5 w-3.5" />
+            <span>عرض جدول</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('kanban')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+              viewMode === 'kanban'
+                ? 'bg-crobsa-700 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5" />
+            <span>عرض كانبان (حسب المراحل النشطة)</span>
+          </button>
+        </div>
+        {viewMode === 'kanban' && (
+          <span className="text-[11px] font-bold text-slate-500">
+            يتم عرض المراحل التي تحتوي على عملاء فقط
+          </span>
+        )}
+      </div>
+
+      {/* Kanban Board View (Only non-empty stages) */}
+      {viewMode === 'kanban' ? (
+        (() => {
+          const orderedStages = Array.from(
+            new Set([
+              ...Object.values(ApplicationStatus),
+              ...filteredApps.map(a => a.status)
+            ])
+          ).filter(st => filteredApps.some(a => a.status === st));
+
+          if (orderedStages.length === 0) {
+            return (
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-12 text-center text-slate-400 text-sm">
+                لا توجد طلبات تطابق بحثك
+              </div>
+            );
+          }
+
+          return (
+            <div className="flex gap-4 overflow-x-auto pb-4 items-start">
+              {orderedStages.map(stage => {
+                const stageApps = filteredApps.filter(a => a.status === stage);
+                const stageTotalAmount = stageApps.reduce((sum, a) => sum + (Number(a.requestedAmount) || 0), 0);
+                return (
+                  <div
+                    key={stage}
+                    className="min-w-[300px] max-w-[340px] w-[320px] shrink-0 bg-slate-50/90 rounded-2xl border border-slate-200/90 flex flex-col max-h-[75vh]"
+                  >
+                    {/* Column Header */}
+                    <div className="p-3.5 border-b border-slate-200/80 bg-white rounded-t-2xl space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`px-2.5 py-1 rounded-lg text-xs font-black border ${getStatusColor(stage)}`}>
+                          {STATUS_ARABIC[stage] || stage}
+                        </span>
+                        <span className="bg-slate-900 text-white text-[11px] font-black px-2 py-0.5 rounded-full">
+                          {stageApps.length}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 font-bold flex items-center justify-between">
+                        <span>إجمالي المبالغ:</span>
+                        <span className="font-mono text-slate-800">{stageTotalAmount.toLocaleString()} ج.م</span>
+                      </div>
+                    </div>
+
+                    {/* Column Cards */}
+                    <div className="p-2.5 space-y-2.5 overflow-y-auto flex-1">
+                      {stageApps.map(app => {
+                        const sla = getApplicationSlaStatus(app);
+                        const compName = app.companyName || companies.find(c => c.id === app.companyId || app.assignedCompanyIds?.includes(c.id))?.name || 'غير محدد';
+                        return (
+                          <div
+                            key={app.id}
+                            onClick={() => { setSelectedApp(app); setIsEditing(false); setNextStatus(''); setIsRejecting(false); }}
+                            className={`p-3.5 rounded-xl border transition-all cursor-pointer shadow-2xs hover:shadow-md space-y-2 ${
+                              sla.isRedAlert
+                                ? 'bg-rose-50/95 border-rose-300 border-r-4 border-r-rose-600 hover:bg-rose-100/70'
+                                : 'bg-white border-slate-200 hover:border-crobsa-400'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <p className={`font-black text-xs leading-snug ${sla.isRedAlert ? 'text-rose-900' : 'text-slate-900'}`}>
+                                {app.clientName}
+                              </p>
+                              <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                                {new Date(app.submittedAt).toLocaleDateString('ar-EG')}
+                              </span>
+                            </div>
+
+                            {/* Badges */}
+                            <div className="flex items-center gap-1 flex-wrap">
+                              {sla.isOver5BusinessDays && (
+                                <span className="bg-rose-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded">
+                                  ⏰ متأخر ({sla.businessDaysSinceSubmitted} يوم)
+                                </span>
+                              )}
+                              {sla.isStaleNoDailyUpdate && (
+                                <span className="bg-rose-100 text-rose-800 border border-rose-300 text-[10px] font-bold px-1.5 py-0.5 rounded">
+                                  🔴 بدون تحديث ({sla.businessDaysSinceLastUpdate} يوم)
+                                </span>
+                              )}
+                              {app.needsFollowUp && (
+                                <span className="bg-purple-100 text-purple-800 border border-purple-300 text-[10px] font-bold px-1.5 py-0.5 rounded">
+                                  📅 {app.followUpType === 'NOW' ? 'متابعة الآن' : (app.followUpDate ? new Date(app.followUpDate).toLocaleDateString('ar-EG', { month: 'short', day: 'numeric' }) : 'متابعة')}
+                                </span>
+                              )}
+                              {app.isUrgent && (
+                                <span className="bg-amber-100 text-amber-800 text-[10px] font-bold px-1.5 py-0.5 rounded">
+                                  مستعجل
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center justify-between text-[11px] text-slate-600 pt-1 border-t border-slate-100">
+                              <span className="font-bold text-slate-800 flex items-center gap-1 truncate max-w-[160px]">
+                                <Building2 className="w-3 h-3 text-crobsa-700 shrink-0" />
+                                <span className="truncate">{compName}</span>
+                              </span>
+                              <span className="font-black font-mono text-emerald-700">
+                                {app.requestedAmount.toLocaleString()} ج.م
+                              </span>
+                            </div>
+
+                            {(app.salesmanName || (app.submittedBy && getUserName(app.submittedBy))) && (
+                              <div className="text-[10px] text-blue-700 font-bold flex items-center gap-1">
+                                <UserCheck className="w-3 h-3" />
+                                <span>مندوب: {app.salesmanName || getUserName(app.submittedBy)}</span>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })()
+      ) : (
+      /* Applications List */
       <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
         {/* Mobile View: Clean Card Layout */}
         <div className="block lg:hidden divide-y divide-slate-100">
@@ -1661,6 +1816,7 @@ export const Applications: React.FC = () => {
           </table>
         </div>
       </div>
+      )}
 
       {/* Detail Modal */}
       {selectedApp && (
