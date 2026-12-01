@@ -57,6 +57,7 @@ import { BulkApplicationsImportModal } from '../components/BulkApplicationsImpor
 import { InternalInstallmentCalculatorModal } from '../components/InternalInstallmentCalculatorModal';
 import { InternalInboxModal } from '../components/InternalInboxModal';
 import { exportApplicationsToExcel, generateApplicationsSampleTemplate } from '../utils/applicationExcel';
+import { getApplicationSlaStatus } from '../utils/businessDays';
 
 const REJECTION_REASONS = [
   "درجة الائتمان منخفضة جداً",
@@ -187,6 +188,28 @@ export const Applications: React.FC = () => {
   const [isRejecting, setIsRejecting] = useState(false);
   const [nextStatus, setNextStatus] = useState<ApplicationStatus | ''>('');
   const [showDisburseModal, setShowDisburseModal] = useState(false);
+
+  // Unified Client Updates & Credit Stage state
+  const [updateNoteText, setUpdateNoteText] = useState('');
+  const [updateStageStatus, setUpdateStageStatus] = useState<ApplicationStatus>(ApplicationStatus.RECEIVED);
+  const [updateRejectionReason, setUpdateRejectionReason] = useState<string>(REJECTION_REASONS[0]);
+  const [customRejectionReason, setCustomRejectionReason] = useState<string>('');
+  const [updateApprovedAmount, setUpdateApprovedAmount] = useState<number>(0);
+  const [isSavingClientUpdate, setIsSavingClientUpdate] = useState<boolean>(false);
+  const [clientUpdateError, setClientUpdateError] = useState<string>('');
+  const [clientUpdateSuccess, setClientUpdateSuccess] = useState<string>('');
+
+  useEffect(() => {
+    if (selectedApp) {
+      setUpdateStageStatus(selectedApp.status);
+      setUpdateApprovedAmount(selectedApp.approvedAmount || selectedApp.requestedAmount || 0);
+      setUpdateRejectionReason(selectedApp.rejectionReason && REJECTION_REASONS.includes(selectedApp.rejectionReason) ? selectedApp.rejectionReason : REJECTION_REASONS[0]);
+      setCustomRejectionReason(selectedApp.rejectionReason && !REJECTION_REASONS.includes(selectedApp.rejectionReason) ? selectedApp.rejectionReason : '');
+      setUpdateNoteText('');
+      setClientUpdateError('');
+      setClientUpdateSuccess('');
+    }
+  }, [selectedApp?.id]);
 
   // Sync selectedApp when applications update
   useEffect(() => {
@@ -506,6 +529,106 @@ export const Applications: React.FC = () => {
       await assignApplication(selectedApp.id, selectedCompanyIds);
       setSelectedApp(null);
       setSelectedCompanyIds([]);
+    }
+  };
+
+  const handleSaveClientUpdate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedApp || !currentUser) return;
+    setClientUpdateError('');
+    setClientUpdateSuccess('');
+
+    const trimmedNote = updateNoteText.trim();
+    const stageChanged = updateStageStatus !== selectedApp.status;
+
+    if (!trimmedNote && !stageChanged) {
+      setClientUpdateError('يرجى كتابة تحديث أو تغيير مرحلة الائتمان قبل الحفظ.');
+      return;
+    }
+
+    let finalRejectionReason = '';
+    if (updateStageStatus === ApplicationStatus.REJECTED) {
+      finalRejectionReason =
+        updateRejectionReason === 'سبب آخر'
+          ? (customRejectionReason.trim() || trimmedNote)
+          : updateRejectionReason;
+      if (!finalRejectionReason) {
+        setClientUpdateError('يرجى تحديد سبب الرفض (اترفض ليه؟) قبل حفظ التحديث.');
+        return;
+      }
+    }
+
+    setIsSavingClientUpdate(true);
+    try {
+      const nowStr = new Date().toISOString();
+      const stageLabel = STATUS_ARABIC[updateStageStatus] || updateStageStatus;
+      const commentParts: string[] = [];
+      if (stageChanged) {
+        commentParts.push(`📌 تحديث مرحلة الائتمان إلى: ${stageLabel}`);
+      }
+      if (updateStageStatus === ApplicationStatus.REJECTED && finalRejectionReason) {
+        commentParts.push(`❌ سبب الرفض: ${finalRejectionReason}`);
+      }
+      if (trimmedNote) {
+        commentParts.push(trimmedNote);
+      }
+
+      const newComment = {
+        id: `comm_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+        applicationId: selectedApp.id,
+        senderId: currentUser.id,
+        senderName: currentUser.name,
+        senderRole: currentUser.role,
+        message: commentParts.join('\n'),
+        createdAt: nowStr,
+        isUrgent: false,
+        notificationType: 'GENERAL' as const
+      };
+
+      const historyEntry = {
+        action: stageChanged ? updateStageStatus : 'UPDATED',
+        timestamp: nowStr,
+        performedBy: currentUser.id,
+        performedByName: currentUser.name,
+        details: commentParts.join(' | ')
+      };
+
+      const updates: Partial<Application> = {
+        lastStageDate: nowStr,
+        comments: [...(selectedApp.comments || []), newComment],
+        history: [historyEntry, ...(selectedApp.history || [])]
+      };
+
+      if (stageChanged || updateStageStatus === ApplicationStatus.REJECTED || updateStageStatus === ApplicationStatus.APPROVED) {
+        updates.status = updateStageStatus;
+      }
+
+      if (updateStageStatus === ApplicationStatus.REJECTED) {
+        updates.rejectionReason = finalRejectionReason;
+        if (trimmedNote) {
+          updates.rejectionNotes = trimmedNote;
+        }
+        updates.reviewNote = `السبب: ${finalRejectionReason}${trimmedNote ? `\nملاحظات: ${trimmedNote}` : ''}`;
+      } else if (updateStageStatus === ApplicationStatus.APPROVED) {
+        updates.approvedAmount = updateApprovedAmount || selectedApp.requestedAmount;
+        if (trimmedNote) updates.reviewNote = trimmedNote;
+      } else if (trimmedNote) {
+        updates.reviewNote = trimmedNote;
+      }
+
+      await updateApplication(selectedApp.id, updates);
+      setSelectedApp(prev => (prev ? { ...prev, ...updates } : null));
+      setUpdateNoteText('');
+      if (updateStageStatus !== ApplicationStatus.REJECTED) {
+        setCustomRejectionReason('');
+      }
+      setClientUpdateSuccess('تم حفظ التحديث وتحديث سجل العميل بنجاح ✅');
+      setTimeout(() => setClientUpdateSuccess(''), 4000);
+    } catch (err) {
+      console.error('Failed to save client update:', err);
+      setClientUpdateError('حدث خطأ أثناء حفظ التحديث، يرجى المحاولة مرة أخرى.');
+    } finally {
+      setIsSavingClientUpdate(false);
     }
   };
 
@@ -1035,16 +1158,34 @@ export const Applications: React.FC = () => {
       <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
         {/* Mobile View: Clean Card Layout */}
         <div className="block lg:hidden divide-y divide-slate-100">
-          {filteredApps.map(app => (
+          {filteredApps.map(app => {
+            const sla = getApplicationSlaStatus(app);
+            return (
             <div 
               key={app.id}
               onClick={() => { setSelectedApp(app); setIsEditing(false); setNextStatus(''); setIsRejecting(false); }}
-              className={`p-4 transition-colors hover:bg-slate-50 cursor-pointer ${app.isUrgent ? 'bg-amber-50/20' : ''}`}
+              className={`p-4 transition-colors cursor-pointer ${
+                sla.isRedAlert
+                  ? 'bg-rose-50/90 hover:bg-rose-100/80 border-r-4 border-r-rose-600'
+                  : app.isUrgent
+                  ? 'bg-amber-50/20 hover:bg-slate-50'
+                  : 'hover:bg-slate-50'
+              }`}
             >
               <div className="flex items-start justify-between gap-2 mb-2">
                 <div>
-                  <div className="flex items-center gap-2">
-                    <p className="font-bold text-sm text-slate-900">{app.clientName}</p>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <p className={`font-bold text-sm ${sla.isRedAlert ? 'text-rose-800' : 'text-slate-900'}`}>{app.clientName}</p>
+                    {sla.isOver5BusinessDays && (
+                      <span className="bg-rose-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-1 shadow-xs" title="تجاوز 5 أيام عمل بدون قبول أو رفض (باستثناء الجمعة والسبت)">
+                        ⏰ متأخر ({sla.businessDaysSinceSubmitted} يوم عمل)
+                      </span>
+                    )}
+                    {sla.isStaleNoDailyUpdate && (
+                      <span className="bg-rose-100 text-rose-800 border border-rose-300 text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-1" title="لم يتم تسجيل أي تحديث في يوم العمل السابق (باستثناء الجمعة والسبت)">
+                        🔴 بدون تحديث ({sla.businessDaysSinceLastUpdate} يوم)
+                      </span>
+                    )}
                     {app.isUrgent && (
                       <span className="bg-amber-100 text-amber-800 text-[10px] font-bold px-1.5 py-0.2 rounded">
                         مستعجل
@@ -1152,7 +1293,7 @@ export const Applications: React.FC = () => {
                     onClick={() => { setSelectedApp(app); setIsEditing(false); setNextStatus(''); setIsRejecting(false); }}
                     className="px-3 py-1.5 text-xs font-semibold bg-sky-50 text-sky-700 hover:bg-sky-100 rounded-lg transition-colors cursor-pointer"
                   >
-                    عرض التفاصيل
+                    تحديثات الحالة
                   </button>
                   {(currentUser.role === Role.ADMIN || currentUser.role === Role.SUPER_ADMIN) && (
                     <button
@@ -1171,7 +1312,8 @@ export const Applications: React.FC = () => {
                 </div>
               </div>
             </div>
-          ))}
+            );
+          })}
 
           {filteredApps.length === 0 && (
             <div className="p-8 text-center text-slate-400 text-xs">
@@ -1194,8 +1336,19 @@ export const Applications: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filteredApps.map(app => (
-                <tr key={app.id} className={`hover:bg-slate-50/80 transition-colors group ${app.isUrgent ? 'bg-amber-50/20' : ''}`}>
+              {filteredApps.map(app => {
+                const sla = getApplicationSlaStatus(app);
+                return (
+                <tr
+                  key={app.id}
+                  className={`transition-colors group ${
+                    sla.isRedAlert
+                      ? 'bg-rose-50/90 hover:bg-rose-100/80 border-r-4 border-r-rose-600'
+                      : app.isUrgent
+                      ? 'bg-amber-50/20 hover:bg-slate-50/80'
+                      : 'hover:bg-slate-50/80'
+                  }`}
+                >
                   <td className="px-5 py-3.5 font-mono text-slate-500 text-xs">
                     <div className="flex items-center gap-1.5">
                       {app.isUrgent && (
@@ -1207,8 +1360,18 @@ export const Applications: React.FC = () => {
                     </div>
                   </td>
                   <td className="px-5 py-3.5">
-                    <div className="flex items-center gap-2">
-                      <p className="font-bold text-slate-900">{app.clientName}</p>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <p className={`font-bold ${sla.isRedAlert ? 'text-rose-800' : 'text-slate-900'}`}>{app.clientName}</p>
+                      {sla.isOver5BusinessDays && (
+                        <span className="bg-rose-600 text-white text-[10px] font-bold px-2 py-0.5 rounded flex items-center gap-1 shadow-xs" title="تجاوز 5 أيام عمل بدون قبول أو رفض (باستثناء الجمعة والسبت)">
+                          ⏰ متأخر ({sla.businessDaysSinceSubmitted} يوم عمل)
+                        </span>
+                      )}
+                      {sla.isStaleNoDailyUpdate && (
+                        <span className="bg-rose-100 text-rose-800 border border-rose-300 text-[10px] font-bold px-2 py-0.5 rounded flex items-center gap-1" title="لم يتم تسجيل أي تحديث في يوم العمل السابق (باستثناء الجمعة والسبت)">
+                          🔴 بدون تحديث ({sla.businessDaysSinceLastUpdate} يوم)
+                        </span>
+                      )}
                       {app.isUrgent && (
                         <span className="bg-amber-100 text-amber-800 text-[10px] font-bold px-1.5 py-0.5 rounded">
                           مستعجل
@@ -1351,7 +1514,7 @@ export const Applications: React.FC = () => {
                       onClick={() => { setSelectedApp(app); setIsEditing(false); setNextStatus(''); setIsRejecting(false); }}
                       className="text-sky-700 hover:text-sky-800 bg-sky-50 hover:bg-sky-100 font-semibold text-xs rounded-lg px-3 py-1.5 transition-all border border-sky-100 cursor-pointer"
                     >
-                      التفاصيل
+                      تحديثات الحالة
                     </button>
                     {(currentUser.role === Role.ADMIN || currentUser.role === Role.SUPER_ADMIN) && (
                       <button
@@ -1368,7 +1531,8 @@ export const Applications: React.FC = () => {
                     )}
                   </td>
                 </tr>
-              ))}
+                );
+              })}
               {filteredApps.length === 0 && (
                 <tr>
                   <td colSpan={6} className="px-6 py-12 text-center text-slate-400">
@@ -1392,7 +1556,7 @@ export const Applications: React.FC = () => {
               <div className="p-6 border-b border-gray-100 flex justify-between items-center bg-white sticky top-0 z-10">
                 <div>
                   <h3 className="text-xl font-bold text-gray-900 flex items-center">
-                      {isEditing ? 'تعديل الطلب' : 'تفاصيل الطلب'}
+                      {isEditing ? 'تعديل الطلب' : 'تحديثات حالة العميل ومرحلة الائتمان'}
                       {isEditing && <span className="text-sm bg-amber-100 text-amber-700 px-2 py-0.5 rounded mr-2 font-normal">وضع التعديل</span>}
                   </h3>
                   <p className="text-xs text-gray-400 font-mono mt-1">#{selectedApp.id}</p>
@@ -1553,52 +1717,10 @@ export const Applications: React.FC = () => {
                     </div>
                   )}
 
-                  {/* Admin Direct Stage & Salesman Quick Control Bar */}
+                  {/* Admin Quick Salesman Control Bar */}
                   {(currentUser.role === Role.ADMIN || currentUser.role === Role.SUPER_ADMIN) && (
-                    <div className="p-4 bg-gradient-to-r from-indigo-50/90 via-purple-50/80 to-blue-50/80 rounded-2xl border-2 border-indigo-200 shadow-xs space-y-3">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <span className="p-1.5 bg-indigo-600 text-white rounded-lg shadow-xs">
-                            <ShieldAlert className="h-4 w-4" />
-                          </span>
-                          <div>
-                            <h4 className="text-xs font-black text-indigo-950 flex items-center gap-2">
-                              <span>لوحة التحكم السريع لمدير النظام (المرحلة والمندوب)</span>
-                              <span className="bg-indigo-600 text-white text-[10px] px-2 py-0.5 rounded-full font-bold">صلاحية إدارة كاملة</span>
-                            </h4>
-                            <p className="text-[11px] text-gray-500">يمكنك نقل الطلب لأي مرحلة أو إعادة تعيين المندوب مباشرة دون الحاجة لفتح شاشة التعديل الكاملة.</p>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-1">
-                        <div>
-                          <label className="block font-bold text-gray-700 mb-1 flex items-center gap-1.5">
-                            <Layers className="h-3.5 w-3.5 text-indigo-600" />
-                            <span>مرحلة / حالة الطلب الحالية:</span>
-                          </label>
-                          <select
-                            className="w-full bg-white border border-indigo-300 rounded-xl px-3 py-2 font-bold text-indigo-950 focus:ring-2 focus:ring-indigo-500 outline-none text-xs"
-                            value={selectedApp.status}
-                            onChange={async (e) => {
-                              const nextSt = e.target.value as ApplicationStatus;
-                              await updateApplication(selectedApp.id, { 
-                                status: nextSt,
-                                lastStageDate: new Date().toISOString()
-                              });
-                              setSelectedApp(prev => prev ? { 
-                                ...prev, 
-                                status: nextSt, 
-                                lastStageDate: new Date().toISOString() 
-                              } : null);
-                            }}
-                          >
-                            {Object.values(ApplicationStatus).map(st => (
-                              <option key={st} value={st}>{STATUS_ARABIC[st] || st}</option>
-                            ))}
-                          </select>
-                        </div>
-
+                    <div className="p-4 bg-gradient-to-r from-indigo-50/90 via-purple-50/80 to-blue-50/80 rounded-2xl border border-indigo-200 shadow-xs space-y-2">
+                      <div className="text-xs">
                         <div>
                           <label className="block font-bold text-gray-700 mb-1 flex items-center justify-between">
                             <span className="flex items-center gap-1.5">
@@ -1794,73 +1916,198 @@ export const Applications: React.FC = () => {
                    </div>
                  )}
 
-                 {/* Description & Interactive Links */}
-                 {selectedApp.description && (
-                   <div className="bg-white border border-gray-200 rounded-xl p-4">
-                      <h4 className="text-sm font-bold text-gray-900 mb-2 flex items-center justify-between">
-                        <span>ملاحظات الطلب والمستندات</span>
-                        {selectedApp.description.includes('drive.google.com') && (
-                          <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 rounded-full flex items-center gap-1">
-                            <FolderOpen className="h-3 w-3 text-amber-500" />
-                            يحتوي على رابط Google Drive
-                          </span>
-                        )}
-                      </h4>
-                      <div className="text-gray-700 text-sm leading-relaxed">
-                        {(() => {
-                          const text = selectedApp.description;
-                          const urlRegex = /(https?:\/\/[^\s]+)/g;
-                          const parts = text.split(urlRegex);
-                          const driveMatch = text.match(/(https?:\/\/drive\.google\.com\/[^\s]+)/i);
-                          const driveUrl = driveMatch ? driveMatch[0] : null;
+                 {/* Google Drive Link Quick Access (if present in description or driveLink) */}
+                 {(() => {
+                   const rawText = `${selectedApp.driveLink || ''} ${selectedApp.description || ''}`;
+                   const driveMatch = rawText.match(/(https?:\/\/drive\.google\.com\/[^\s]+)/i);
+                   const driveUrl = driveMatch ? driveMatch[0] : (selectedApp.driveLink || null);
+                   if (!driveUrl) return null;
+                   return (
+                     <div>
+                       <a
+                         href={driveUrl}
+                         target="_blank"
+                         rel="noopener noreferrer"
+                         className="inline-flex items-center gap-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold text-xs py-2.5 px-4 rounded-xl shadow-xs transition-all w-full sm:w-auto justify-center"
+                       >
+                         <FolderOpen className="h-4 w-4 text-amber-300" />
+                         <span>فتح مجلد ومستندات العميل على Google Drive ↗</span>
+                       </a>
+                     </div>
+                   );
+                 })()}
 
-                          return (
-                            <div>
-                              <p className="whitespace-pre-wrap leading-relaxed">
-                                {parts.map((part, idx) => {
-                                  if (part.match(urlRegex)) {
-                                    const isDrive = part.includes('drive.google.com');
-                                    return (
-                                      <a
-                                        key={idx}
-                                        href={part}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className={`font-semibold inline-flex items-center gap-1 mx-1 px-1.5 py-0.5 rounded transition-all underline ${
-                                          isDrive 
-                                            ? 'text-indigo-700 bg-indigo-50 hover:bg-indigo-100 hover:text-indigo-900 border border-indigo-200 font-bold' 
-                                            : 'text-blue-600 hover:text-blue-800'
-                                        }`}
-                                        dir="ltr"
-                                      >
-                                        <span>{isDrive ? '📁 مجلد المستندات (Google Drive)' : part}</span>
-                                        <ExternalLink className="h-3 w-3 inline" />
-                                      </a>
-                                    );
-                                  }
-                                  return part;
-                                })}
-                              </p>
-
-                              {driveUrl && (
-                                <div className="mt-3 pt-3 border-t border-slate-100">
-                                  <a
-                                    href={driveUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold text-xs py-2.5 px-4 rounded-xl shadow-xs transition-all w-full sm:w-auto justify-center"
-                                  >
-                                    <FolderOpen className="h-4 w-4 text-amber-300" />
-                                    <span>فتح مجلد ومستندات العميل على Google Drive ↗</span>
-                                  </a>
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })()}
-                      </div>
+                 {/* Client Updates & Credit Stage Panel (replaces static Details) */}
+                 <div className="bg-white border-2 border-crobsa-200 rounded-2xl p-5 shadow-xs space-y-4">
+                   <div className="flex items-center justify-between flex-wrap gap-2 border-b border-slate-100 pb-3">
+                     <div className="flex items-center gap-2">
+                       <span className="p-2 bg-crobsa-100 text-crobsa-800 rounded-xl">
+                         <MessageSquare className="h-5 w-5" />
+                       </span>
+                       <div>
+                         <h4 className="text-sm font-black text-slate-900">تحديثات حالة العميل ومرحلة الائتمان</h4>
+                         <p className="text-[11px] text-slate-500">أضف أي تحديث كتابي أو قم بتغيير مرحلة الائتمان (يُطلب سبب الرفض تلقائياً عند اختيار مرفوض)</p>
+                       </div>
+                     </div>
+                     {(() => {
+                       const modalSla = getApplicationSlaStatus(selectedApp);
+                       if (!modalSla.isRedAlert) return null;
+                       return (
+                         <div className="flex items-center gap-1.5 flex-wrap">
+                           {modalSla.isOver5BusinessDays && (
+                             <span className="bg-rose-600 text-white text-[10px] font-bold px-2.5 py-1 rounded-lg">
+                               ⏰ متأخر ({modalSla.businessDaysSinceSubmitted} يوم عمل)
+                             </span>
+                           )}
+                           {modalSla.isStaleNoDailyUpdate && (
+                             <span className="bg-rose-100 text-rose-800 border border-rose-300 text-[10px] font-bold px-2.5 py-1 rounded-lg">
+                               🔴 بدون تحديث ({modalSla.businessDaysSinceLastUpdate} يوم عمل)
+                             </span>
+                           )}
+                         </div>
+                       );
+                     })()}
                    </div>
-                 )}
+
+                   <form onSubmit={handleSaveClientUpdate} className="space-y-3">
+                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                       <div>
+                         <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+                           <Layers className="h-3.5 w-3.5 text-crobsa-700" />
+                           <span>مرحلة الائتمان / حالة العميل</span>
+                         </label>
+                         <select
+                           className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-900 focus:ring-2 focus:ring-crobsa-500 outline-none"
+                           value={updateStageStatus}
+                           onChange={(e) => {
+                             setUpdateStageStatus(e.target.value as ApplicationStatus);
+                             setClientUpdateError('');
+                           }}
+                         >
+                           {((currentUser.role === Role.ADMIN || currentUser.role === Role.SUPER_ADMIN)
+                             ? Object.values(ApplicationStatus)
+                             : availableStatuses
+                           ).map(st => (
+                             <option key={st} value={st}>{STATUS_ARABIC[st] || st}</option>
+                           ))}
+                         </select>
+                       </div>
+
+                       {updateStageStatus === ApplicationStatus.APPROVED && (
+                         <div>
+                           <label className="block text-xs font-bold text-emerald-700 mb-1">الحد المعتمد (ج.م)</label>
+                           <input
+                             type="number"
+                             className="w-full bg-emerald-50/50 border border-emerald-300 rounded-xl px-3 py-2.5 text-xs font-bold text-emerald-900 focus:ring-2 focus:ring-emerald-500 outline-none"
+                             value={updateApprovedAmount || ''}
+                             onChange={(e) => setUpdateApprovedAmount(Number(e.target.value))}
+                             placeholder={String(selectedApp.requestedAmount || 0)}
+                           />
+                         </div>
+                       )}
+                     </div>
+
+                     {updateStageStatus === ApplicationStatus.REJECTED && (
+                       <div className="bg-rose-50 border border-rose-300 rounded-xl p-4 space-y-3 animate-in fade-in">
+                         <label className="block text-xs font-black text-rose-900 flex items-center gap-1.5">
+                           <XCircle className="h-4 w-4 text-rose-600" />
+                           <span>اترفض ليه؟ (يرجى تحديد سبب الرفض) *</span>
+                         </label>
+                         <select
+                           className="w-full bg-white border border-rose-300 rounded-xl px-3 py-2.5 text-xs font-bold text-rose-950 focus:ring-2 focus:ring-rose-500 outline-none"
+                           value={updateRejectionReason}
+                           onChange={(e) => {
+                             setUpdateRejectionReason(e.target.value);
+                             setClientUpdateError('');
+                           }}
+                         >
+                           {REJECTION_REASONS.map(r => (
+                             <option key={r} value={r}>{r}</option>
+                           ))}
+                         </select>
+                         {updateRejectionReason === 'سبب آخر' && (
+                           <input
+                             type="text"
+                             className="w-full bg-white border border-rose-300 rounded-xl px-3 py-2 text-xs font-medium text-slate-900 focus:ring-2 focus:ring-rose-500 outline-none"
+                             placeholder="اكتب سبب الرفض بالتفصيل..."
+                             value={customRejectionReason}
+                             onChange={(e) => {
+                               setCustomRejectionReason(e.target.value);
+                               setClientUpdateError('');
+                             }}
+                           />
+                         )}
+                       </div>
+                     )}
+
+                     <div>
+                       <label className="block text-xs font-bold text-slate-700 mb-1">
+                         تفاصيل التحديث (كتابة أو أي متابعة جديدة للعميل)
+                       </label>
+                       <textarea
+                         rows={3}
+                         className="w-full bg-slate-50 border border-slate-300 rounded-xl p-3 text-xs font-medium text-slate-900 focus:ring-2 focus:ring-crobsa-500 outline-none"
+                         placeholder="اكتب هنا أي تحديث في حالة العميل أو ما تم في الائتمان أو المستندات..."
+                         value={updateNoteText}
+                         onChange={(e) => {
+                           setUpdateNoteText(e.target.value);
+                           setClientUpdateError('');
+                         }}
+                       />
+                     </div>
+
+                     {clientUpdateError && (
+                       <div className="bg-rose-50 text-rose-700 border border-rose-200 rounded-xl px-3 py-2 text-xs font-bold flex items-center gap-2">
+                         <AlertTriangle className="h-4 w-4 shrink-0" />
+                         <span>{clientUpdateError}</span>
+                       </div>
+                     )}
+
+                     {clientUpdateSuccess && (
+                       <div className="bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-xl px-3 py-2 text-xs font-bold flex items-center gap-2">
+                         <Check className="h-4 w-4 shrink-0" />
+                         <span>{clientUpdateSuccess}</span>
+                       </div>
+                     )}
+
+                     <div className="flex justify-end">
+                       <button
+                         type="submit"
+                         disabled={isSavingClientUpdate}
+                         className="bg-crobsa-700 hover:bg-crobsa-800 disabled:opacity-60 text-white text-xs font-bold px-5 py-2.5 rounded-xl transition-all flex items-center gap-2 shadow-sm cursor-pointer"
+                       >
+                         <Check className="h-4 w-4" />
+                         <span>{isSavingClientUpdate ? 'جاري الحفظ...' : 'حفظ وإضافة التحديث'}</span>
+                       </button>
+                     </div>
+                   </form>
+
+                   {/* Client Updates Feed */}
+                   <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                     <h5 className="text-xs font-bold text-slate-700 flex items-center justify-between">
+                       <span>سجل التحديثات المكتوبة للعميل ({selectedApp.comments?.length || 0})</span>
+                     </h5>
+                     {selectedApp.comments && selectedApp.comments.length > 0 ? (
+                       <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                         {[...selectedApp.comments].reverse().map((comm) => (
+                           <div key={comm.id} className="bg-slate-50 border border-slate-200/80 rounded-xl p-3 text-xs">
+                             <div className="flex items-center justify-between gap-2 mb-1">
+                               <span className="font-bold text-slate-900">{comm.senderName}</span>
+                               <span className="text-[10px] text-slate-400 font-mono" dir="ltr">
+                                 {new Date(comm.createdAt).toLocaleString('ar-EG')}
+                               </span>
+                             </div>
+                             <p className="text-slate-700 whitespace-pre-wrap leading-relaxed">{comm.message}</p>
+                           </div>
+                         ))}
+                       </div>
+                     ) : (
+                       <p className="text-xs text-slate-400 bg-slate-50 rounded-xl p-3 text-center border border-dashed border-slate-200">
+                         لا توجد تحديثات مسجلة حتى الآن — أضف أول تحديث من النموذج أعلاه.
+                       </p>
+                     )}
+                   </div>
+                 </div>
 
                  {/* Assigned Companies List (Visible to Admin/SuperAdmin) */}
                  {(currentUser.role === Role.ADMIN || currentUser.role === Role.SUPER_ADMIN) && (selectedApp.assignedCompanyIds || []).length > 0 && (
@@ -1877,31 +2124,6 @@ export const Applications: React.FC = () => {
                              ))}
                          </div>
                      </div>
-                 )}
-
-                 {/* Dynamic Questions Answers Section */}
-                 {selectedApp.customAnswers && Object.keys(selectedApp.customAnswers).length > 0 && (
-                   <div className="bg-white border border-gray-200 rounded-xl p-5 space-y-3">
-                     <h4 className="text-sm font-bold text-gray-900 flex items-center gap-2 border-b pb-2">
-                       <HelpCircle className="h-4 w-4 text-crobsa-700" />
-                       إجابات الاستبيان المخصص للطلب
-                     </h4>
-                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                       {Object.entries(selectedApp.customAnswers).map(([qKey, qVal]) => (
-                         <div key={qKey} className="bg-slate-50 p-3 rounded-xl border border-slate-100">
-                           <p className="text-slate-500 font-bold mb-1">
-                             {qKey === 'land_area' ? 'المساحة المزروعة (فدان)' :
-                              qKey === 'crop_type' ? 'نوع المحصول والنشاط' :
-                              qKey === 'has_irrigation' ? 'توفر نظام ري متطور' :
-                              qKey === 'commercial_reg' ? 'رقم السجل التجاري / الحيازة' : qKey}
-                           </p>
-                           <p className="text-slate-900 font-black text-sm">
-                             {typeof qVal === 'boolean' ? (qVal ? 'نعم' : 'لا') : String(qVal || 'غير محدد')}
-                           </p>
-                         </div>
-                       ))}
-                     </div>
-                   </div>
                  )}
 
                  {/* Attached Documents List */}
@@ -2086,122 +2308,6 @@ export const Applications: React.FC = () => {
                             <Wallet className="h-4 w-4" />
                             <span>صرف التمويل وتسجيل المبلغ المصروف للعميل</span>
                           </button>
-                        </div>
-                      )}
-
-                      {/* Installment Company / Admin Workflow Actions */}
-                      {(currentUser.role === Role.INSTALLMENT_COMPANY || currentUser.role === Role.ADMIN || currentUser.role === Role.SUPER_ADMIN) && (
-                        <div className="space-y-4">
-                          {isRejecting ? (
-                            // Reject Flow
-                            <div className="space-y-3 bg-red-50 p-4 rounded-xl border border-red-100 animate-in fade-in slide-in-from-top-2">
-                              <h5 className="font-bold text-red-800 text-sm flex items-center">
-                                <XCircle className="h-4 w-4 ml-2" /> بيانات الرفض
-                              </h5>
-                              <div>
-                                <label className="text-xs text-red-700 block mb-1 font-bold">سبب الرفض</label>
-                                <select 
-                                  className="w-full border border-red-200 p-2.5 rounded-lg text-sm bg-white focus:ring-2 focus:ring-red-500 outline-none"
-                                  value={rejectionReason}
-                                  onChange={(e) => setRejectionReason(e.target.value)}
-                                >
-                                  {REJECTION_REASONS.map(r => (
-                                    <option key={r} value={r}>{r}</option>
-                                  ))}
-                                </select>
-                              </div>
-                              <textarea 
-                                className="w-full border border-red-200 p-3 rounded-lg text-sm focus:ring-2 focus:ring-red-500 outline-none"
-                                placeholder="ملاحظات إضافية..."
-                                rows={3}
-                                value={reviewNote}
-                                onChange={e => setReviewNote(e.target.value)}
-                              />
-                              <div className="flex gap-3 pt-2">
-                                <button 
-                                    onClick={() => setIsRejecting(false)}
-                                    className="flex-1 bg-white text-gray-600 border border-gray-300 py-2 rounded-lg text-sm hover:bg-gray-50 font-medium"
-                                  >
-                                    إلغاء
-                                  </button>
-                                <button 
-                                    onClick={() => handleFinalReview(ApplicationStatus.REJECTED)}
-                                    className="flex-1 bg-red-600 text-white py-2 rounded-lg text-sm hover:bg-red-700 font-bold shadow-sm"
-                                  >
-                                    تأكيد الرفض
-                                  </button>
-                              </div>
-                            </div>
-                          ) : nextStatus === ApplicationStatus.APPROVED ? (
-                            // Approve Flow
-                            <div className="space-y-3 bg-emerald-50 p-4 rounded-xl border border-emerald-100 animate-in fade-in">
-                                <h5 className="font-bold text-emerald-800 text-sm flex items-center">
-                                    <Check className="h-4 w-4 ml-2" /> الموافقة النهائية
-                                </h5>
-                                <div>
-                                <label className="text-xs text-emerald-700 font-bold mb-1 block">الحد المعتمد</label>
-                                <div className="relative">
-                                  <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-emerald-500" />
-                                  <input 
-                                    type="number" 
-                                    className="w-full border border-emerald-300 p-2.5 pl-10 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 outline-none"
-                                    placeholder={selectedApp.requestedAmount.toString()}
-                                    value={approvedAmount || ''}
-                                    onChange={e => setApprovedAmount(Number(e.target.value))}
-                                  />
-                                </div>
-                              </div>
-                              <textarea 
-                                  className="w-full border border-emerald-300 p-3 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 outline-none"
-                                  placeholder="ملاحظات الموافقة (اختياري)"
-                                  rows={2}
-                                  value={reviewNote}
-                                  onChange={e => setReviewNote(e.target.value)}
-                                />
-                                <div className="flex gap-3 pt-2">
-                                    <button 
-                                        onClick={() => setNextStatus('')}
-                                        className="flex-1 bg-white text-gray-600 border border-gray-300 py-2 rounded-lg text-sm hover:bg-gray-50 font-medium"
-                                    >
-                                        إلغاء
-                                    </button>
-                                    <button 
-                                    onClick={() => handleFinalReview(ApplicationStatus.APPROVED)}
-                                    className="flex-1 bg-emerald-600 text-white py-2.5 rounded-lg hover:bg-emerald-700 flex justify-center items-center font-bold shadow-sm"
-                                    >
-                                    تأكيد الموافقة
-                                    </button>
-                                </div>
-                            </div>
-                          ) : (
-                            // Status Selection Flow
-                            <div>
-                                {currentUser.role === Role.INSTALLMENT_COMPANY && !selectedApp.assignedBranchId && !selectedApp.assignedOfficerId && (selectedApp.status === ApplicationStatus.RECEIVED || selectedApp.status === ApplicationStatus.PENDING_ADMIN) && (
-                                  <div className="mb-3 p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-2.5 text-xs text-amber-900">
-                                    <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
-                                    <div>
-                                      <p className="font-bold">تنبيه: الطلب جديد وغير مسند بعد</p>
-                                      <p className="text-[11px] text-amber-700 mt-0.5">
-                                        يلزم إسناد الطلب لفرع وموظف ائتمان من بوابة شركة التقسيط لتفريغ قائمة الطلبات الجديدة وبدء مسار العمل المعتمد.
-                                      </p>
-                                    </div>
-                                  </div>
-                                )}
-                                <label className="text-sm font-medium text-gray-700 block mb-2">تحديث حالة الطلب</label>
-                                <select 
-                                    className="w-full border border-gray-300 p-3 rounded-xl bg-white mb-3"
-                                    value={selectedApp.status}
-                                    onChange={(e) => handleStatusChange(e.target.value as ApplicationStatus)}
-                                >
-                                    {availableStatuses.map(status => (
-                                        <option key={status} value={status}>{STATUS_ARABIC[status]}</option>
-                                    ))}
-                                </select>
-                                <div className="text-xs text-gray-500 bg-gray-50 p-2 rounded">
-                                    تغيير الحالة سيقوم بتحديث السجل وإشعار المورد.
-                                </div>
-                            </div>
-                          )}
                         </div>
                       )}
 

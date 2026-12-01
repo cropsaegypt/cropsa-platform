@@ -4972,7 +4972,8 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     const updatedApp: Application = {
       ...app,
       comments: [...(app.comments || []), newComment],
-      isUrgent: isUrgentComputed ? true : app.isUrgent
+      isUrgent: isUrgentComputed ? true : app.isUrgent,
+      lastStageDate: nowStr
     };
 
     let currentApps: Application[] = applications;
