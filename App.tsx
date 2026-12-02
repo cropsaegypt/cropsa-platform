@@ -17,6 +17,7 @@ import { InstallmentCompanyPortal } from './pages/InstallmentCompanyPortal';
 import { CompaniesManagement } from './pages/CompaniesManagement';
 import { SuppliersManagement } from './pages/SuppliersManagement';
 import { CropsaSettings } from './pages/CropsaSettings';
+import { ErpEmbeddedPortal } from './pages/ErpEmbeddedPortal';
 import { ClientRequests } from './pages/ClientRequests';
 import { ApplicationQuestionsManager } from './pages/ApplicationQuestionsManager';
 import { FinancingProgramsManager } from './pages/FinancingProgramsManager';
@@ -119,6 +120,10 @@ const AppContent: React.FC = () => {
         </div>
       </div>
     );
+  }
+
+  if (typeof window !== 'undefined' && window.location.search.includes('embed=erp')) {
+    return <ErpEmbeddedPortal />;
   }
 
   if (!currentUser) {

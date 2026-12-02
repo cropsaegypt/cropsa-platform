@@ -23,6 +23,7 @@ export enum InstallmentCompanyStaffRole {
 }
 
 export enum ApplicationStatus {
+  NEW_CLIENT = 'NEW_CLIENT', // عميل جديد
   CLIENT_CONTACTED_EXPLAINED = 'CLIENT_CONTACTED_EXPLAINED', // تم التواصل مع العميل وشرح البرنامج التمويلي
   COMPANY_FOLLOW_UP = 'COMPANY_FOLLOW_UP', // متابعة مع العميل من الشركة
   PENDING_ADMIN = 'PENDING_ADMIN', // بانتظار توجيه الأدمن
@@ -41,6 +42,7 @@ export enum ApplicationStatus {
 }
 
 export const STATUS_ARABIC: Record<string, string> = {
+  [ApplicationStatus.NEW_CLIENT]: 'عميل جديد',
   [ApplicationStatus.CLIENT_CONTACTED_EXPLAINED]: 'تم التواصل مع العميل وشرح البرنامج التمويلي',
   [ApplicationStatus.COMPANY_FOLLOW_UP]: 'متابعة مع العميل من الشركة',
   [ApplicationStatus.PENDING_ADMIN]: 'بانتظار الأدمن',
@@ -59,6 +61,7 @@ export const STATUS_ARABIC: Record<string, string> = {
 };
 
 export const STATUS_ENGLISH: Record<string, string> = {
+  [ApplicationStatus.NEW_CLIENT]: 'New Client',
   [ApplicationStatus.CLIENT_CONTACTED_EXPLAINED]: 'Client Contacted & Program Explained',
   [ApplicationStatus.COMPANY_FOLLOW_UP]: 'Company Client Follow-Up',
   [ApplicationStatus.PENDING_ADMIN]: 'Pending Admin',
@@ -75,6 +78,15 @@ export const STATUS_ENGLISH: Record<string, string> = {
   [ApplicationStatus.CANCELLED_BY_CLIENT]: 'Cancelled by Client',
   [ApplicationStatus.AMOUNT_TRANSFERRED]: 'Amount Transferred'
 };
+
+export interface WorkflowStageConfig {
+  id: string;
+  key: string; // Maps to ApplicationStatus or custom stage key
+  label: string;
+  color: 'slate' | 'blue' | 'indigo' | 'purple' | 'amber' | 'emerald' | 'rose' | 'sky';
+  order: number;
+  isFinal?: boolean;
+}
 
 export interface CompanyBranch {
   id: string;
@@ -703,6 +715,10 @@ export interface Application {
 
   // Unknown entity / incomplete data flag (highlighted in yellow)
   isUnknownCompany?: boolean;
+
+  // Duplicate request tracking
+  isDuplicateRequest?: boolean;
+  duplicateOfAppId?: string;
 
   // Branch Transfer Request (requested by Branch Manager to relocate case)
   branchTransferRequest?: {

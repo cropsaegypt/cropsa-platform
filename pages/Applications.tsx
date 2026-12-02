@@ -56,8 +56,10 @@ import { NeedsUpdateNotificationBoard } from '../components/NeedsUpdateNotificat
 import { BulkApplicationsImportModal } from '../components/BulkApplicationsImportModal';
 import { InternalInstallmentCalculatorModal } from '../components/InternalInstallmentCalculatorModal';
 import { InternalInboxModal } from '../components/InternalInboxModal';
+import { WorkflowStagesManagerModal } from '../components/WorkflowStagesManagerModal';
 import { exportApplicationsToExcel, generateApplicationsSampleTemplate } from '../utils/applicationExcel';
 import { getApplicationSlaStatus, getQuickFollowUpShortcuts } from '../utils/businessDays';
+import { downloadMergedApplicationPdf } from '../utils/pdfBundle';
 
 const REJECTION_REASONS = [
   "درجة الائتمان منخفضة جداً",
@@ -108,7 +110,8 @@ export const Applications: React.FC = () => {
     expediteApplication,
     pendingNavigation, 
     setNavigation,
-    refreshCloudData 
+    refreshCloudData,
+    workflowStages
   } = useStore();
   const [selectedApp, setSelectedApp] = useState<Application | null>(null);
   const [isEditing, setIsEditing] = useState(false);
@@ -211,6 +214,7 @@ export const Applications: React.FC = () => {
   const [agendaTab, setAgendaTab] = useState<'ALL' | 'TODAY_OVERDUE' | 'UPCOMING'>('ALL');
   const [historyStageFilter, setHistoryStageFilter] = useState<string>('ALL');
   const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
+  const [showStagesManager, setShowStagesManager] = useState<boolean>(false);
 
   // Quick Complete Modal state (for updating Company, Program & remaining details fast)
   const [quickCompleteApp, setQuickCompleteApp] = useState<Application | null>(null);
@@ -745,8 +749,26 @@ export const Applications: React.FC = () => {
       }
   };
 
-  const getStatusColor = (status: ApplicationStatus) => {
+  const getStageLabel = (status: string) => {
+    return workflowStages.find(s => s.key === status)?.label || STATUS_ARABIC[status] || status;
+  };
+
+  const getStatusColor = (status: ApplicationStatus | string) => {
+      const stageCfg = workflowStages.find(s => s.key === status);
+      if (stageCfg) {
+        switch (stageCfg.color) {
+          case 'sky': return 'bg-sky-50 text-sky-700 border-sky-200';
+          case 'indigo': return 'bg-indigo-50 text-indigo-700 border-indigo-200';
+          case 'purple': return 'bg-purple-50 text-purple-700 border-purple-200';
+          case 'emerald': return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+          case 'rose': return 'bg-rose-50 text-rose-700 border-rose-200';
+          case 'blue': return 'bg-blue-50 text-blue-700 border-blue-200';
+          case 'slate': return 'bg-slate-100 text-slate-700 border-slate-300';
+          default: return 'bg-amber-50 text-amber-700 border-amber-200';
+        }
+      }
       switch(status) {
+          case ApplicationStatus.NEW_CLIENT: return 'bg-sky-50 text-sky-700 border-sky-200';
           case ApplicationStatus.CLIENT_CONTACTED_EXPLAINED: return 'bg-indigo-50 text-indigo-700 border-indigo-200';
           case ApplicationStatus.COMPANY_FOLLOW_UP: return 'bg-purple-50 text-purple-700 border-purple-200';
           case ApplicationStatus.APPROVED: return 'bg-emerald-50 text-emerald-700 border-emerald-200';
@@ -910,6 +932,18 @@ export const Applications: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2 self-stretch sm:self-auto font-mono text-xs flex-wrap">
+            {(currentUser?.role === Role.SUPER_ADMIN || currentUser?.role === Role.ADMIN) && (
+              <button
+                type="button"
+                onClick={() => setShowStagesManager(true)}
+                className="bg-slate-800 hover:bg-slate-900 text-white px-3 py-1.5 rounded-xl font-bold shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                title="إضافة وتعديل وحذف وترتيب مراحل الائتمان"
+              >
+                <Layers className="h-4 w-4 text-emerald-400" />
+                <span className="font-sans">إدارة المراحل</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setShowFollowUpAgenda(true)}
@@ -1393,6 +1427,7 @@ export const Applications: React.FC = () => {
         (() => {
           const orderedStages = Array.from(
             new Set([
+              ...workflowStages.map(s => s.key),
               ...Object.values(ApplicationStatus),
               ...filteredApps.map(a => a.status)
             ])
@@ -1420,7 +1455,7 @@ export const Applications: React.FC = () => {
                     <div className="p-3.5 border-b border-slate-200/80 bg-white rounded-t-2xl space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className={`px-2.5 py-1 rounded-lg text-xs font-black border ${getStatusColor(stage)}`}>
-                          {STATUS_ARABIC[stage] || stage}
+                          {getStageLabel(stage)}
                         </span>
                         <span className="bg-slate-900 text-white text-[11px] font-black px-2 py-0.5 rounded-full">
                           {stageApps.length}
@@ -1483,7 +1518,12 @@ export const Applications: React.FC = () => {
                                   📅 {app.followUpType === 'NOW' ? 'متابعة الآن' : (app.followUpDate ? new Date(app.followUpDate).toLocaleDateString('ar-EG', { month: 'short', day: 'numeric' }) : 'متابعة')}
                                 </span>
                               )}
-                              {app.isUrgent && (
+                              {app.isDuplicateRequest && (
+                        <span className="bg-amber-200 text-amber-950 border border-amber-400 text-[10px] font-black px-2 py-0.5 rounded flex items-center gap-1" title="هذا العميل لديه طلب مسبق بالمنظومة ويتطلب مراجعة وتدخل">
+                          ⚠️ طلب متكرر
+                        </span>
+                      )}
+                      {app.isUrgent && (
                                 <span className="bg-amber-100 text-amber-800 text-[10px] font-bold px-1.5 py-0.5 rounded">
                                   مستعجل
                                 </span>
@@ -1762,6 +1802,11 @@ export const Applications: React.FC = () => {
                 >
                   <td className="px-5 py-3.5 font-mono text-slate-500 text-xs">
                     <div className="flex items-center gap-1.5">
+                      {app.isDuplicateRequest && (
+                        <span className="bg-amber-200 text-amber-950 border border-amber-400 text-[10px] font-black px-2 py-0.5 rounded flex items-center gap-1" title="هذا العميل لديه طلب مسبق بالمنظومة ويتطلب مراجعة وتدخل">
+                          ⚠️ طلب متكرر
+                        </span>
+                      )}
                       {app.isUrgent && (
                         <span className="p-1 bg-amber-500 text-white rounded-md shadow-xs animate-pulse" title="طلب مستعجل">
                           <Zap className="h-3 w-3 fill-white" />
@@ -1786,6 +1831,11 @@ export const Applications: React.FC = () => {
                       {sla.isStaleNoDailyUpdate && (
                         <span className="bg-rose-100 text-rose-800 border border-rose-300 text-[10px] font-bold px-2 py-0.5 rounded flex items-center gap-1" title="لم يتم تسجيل أي تحديث في يوم العمل السابق (باستثناء الجمعة والسبت)">
                           🔴 بدون تحديث ({sla.businessDaysSinceLastUpdate} يوم)
+                        </span>
+                      )}
+                      {app.isDuplicateRequest && (
+                        <span className="bg-amber-200 text-amber-950 border border-amber-400 text-[10px] font-black px-2 py-0.5 rounded flex items-center gap-1" title="هذا العميل لديه طلب مسبق بالمنظومة ويتطلب مراجعة وتدخل">
+                          ⚠️ طلب متكرر
                         </span>
                       )}
                       {app.isUrgent && (
@@ -2001,6 +2051,17 @@ export const Applications: React.FC = () => {
                   <p className="text-xs text-gray-400 font-mono mt-1">#{selectedApp.id}</p>
                 </div>
                 <div className="flex items-center gap-2">
+                    {!isEditing && (
+                      <button
+                        type="button"
+                        onClick={() => downloadMergedApplicationPdf(selectedApp, getStageLabel(selectedApp.status))}
+                        className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-xl transition-colors font-bold text-xs flex items-center gap-1.5 border border-emerald-200 cursor-pointer"
+                        title="تحميل ملف PDF مدمج يحتوي على بيانات العميل وكافة المستندات المرفوعة"
+                      >
+                        <Download className="h-4 w-4" />
+                        <span>تحميل PDF كامل</span>
+                      </button>
+                    )}
                     {canEditApp(selectedApp) && !isEditing && (
                       <button 
                           type="button"
@@ -2427,11 +2488,8 @@ export const Applications: React.FC = () => {
                              setClientUpdateError('');
                            }}
                          >
-                           {((currentUser.role === Role.ADMIN || currentUser.role === Role.SUPER_ADMIN)
-                             ? Object.values(ApplicationStatus)
-                             : availableStatuses
-                           ).map(st => (
-                             <option key={st} value={st}>{STATUS_ARABIC[st] || st}</option>
+                           {workflowStages.map(st => (
+                             <option key={st.key} value={st.key}>{st.label}</option>
                            ))}
                          </select>
                        </div>
@@ -3316,6 +3374,12 @@ export const Applications: React.FC = () => {
       <InternalInboxModal
         isOpen={showInboxModal}
         onClose={() => setShowInboxModal(false)}
+      />
+
+      {/* Workflow Stages Manager Modal */}
+      <WorkflowStagesManagerModal
+        isOpen={showStagesManager}
+        onClose={() => setShowStagesManager(false)}
       />
 
       {/* Quick Complete Modal (تحديث سريع للشركة ونوع البرنامج والبيانات المتبقية) */}

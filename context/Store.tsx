@@ -33,6 +33,7 @@ import {
   ApplicationDocument,
   ApplicationQuestion,
   ApplicationHistoryItem,
+  WorkflowStageConfig,
   FinancingProgram,
   SystemBranding,
   CommentNotificationType,
@@ -259,6 +260,9 @@ interface StoreContextType {
     application: Partial<Application>;
   }>) => Promise<{ importedCount: number; updatedCount: number; errors: string[] }>;
   refreshCloudData: () => Promise<void>;
+  workflowStages: WorkflowStageConfig[];
+  saveWorkflowStages: (stages: WorkflowStageConfig[]) => Promise<void>;
+  syncSalesRepresentativesBatch: (names: string[]) => Promise<void>;
 
   // System & Navigation
   addNotification: (
@@ -371,6 +375,17 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     const sessionId = sessionStorage.getItem('cropsa_session_id');
     if (sessionSaved && sessionId) {
       try { return JSON.parse(sessionSaved); } catch (e) { /* continue */ }
+    }
+    // Embedded ERP Portal virtual session (in-memory only for iframe integration)
+    if (typeof window !== 'undefined' && window.location.search.includes('embed=erp')) {
+      const p = new URLSearchParams(window.location.search);
+      return {
+        id: p.get('repId') || 'erp_rep',
+        name: p.get('repName') || 'موظف مبيعات ERP',
+        username: p.get('repId') || 'erp_rep',
+        role: Role.SALESMAN,
+        mustChangePassword: false
+      } as User;
     }
     // Strict security: if opening the link in a new place/browser/window without active sessionStorage, require login
     localStorage.removeItem('cropsa_active_user');
@@ -565,7 +580,87 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       return [];
     }
   });
-  const [applicationQuestions, setApplicationQuestions] = useState<ApplicationQuestion[]>(MOCK_APPLICATION_QUESTIONS);
+  const [applicationQuestions, setApplicationQuestions] = useState<ApplicationQuestion[]>(() => {
+    try {
+      const saved = localStorage.getItem('cropsa_application_questions');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return MOCK_APPLICATION_QUESTIONS;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('cropsa_application_questions', JSON.stringify(applicationQuestions));
+    } catch {}
+  }, [applicationQuestions]);
+
+  const DEFAULT_WORKFLOW_STAGE_CONFIGS: WorkflowStageConfig[] = [
+    { id: 'stg_1', key: ApplicationStatus.NEW_CLIENT, label: 'عميل جديد', color: 'sky', order: 1 },
+    { id: 'stg_2', key: ApplicationStatus.CLIENT_CONTACTED_EXPLAINED, label: 'تم التواصل مع العميل وشرح البرنامج التمويلي', color: 'indigo', order: 2 },
+    { id: 'stg_3', key: ApplicationStatus.COMPANY_FOLLOW_UP, label: 'متابعة مع العميل من الشركة', color: 'purple', order: 3 },
+    { id: 'stg_4', key: ApplicationStatus.PAPER_REVIEW, label: 'مراجعة الأوراق', color: 'amber', order: 4 },
+    { id: 'stg_5', key: ApplicationStatus.ADDITIONAL_PAPERS, label: 'طلب أوراق إضافية', color: 'amber', order: 5 },
+    { id: 'stg_6', key: ApplicationStatus.ISCORE_CHECK, label: 'استعلام I-Score', color: 'amber', order: 6 },
+    { id: 'stg_7', key: ApplicationStatus.FIELD_INVESTIGATION, label: 'الاستعلام الميداني', color: 'amber', order: 7 },
+    { id: 'stg_8', key: ApplicationStatus.CONTRACT_SIGNING, label: 'توقيع العقود', color: 'blue', order: 8 },
+    { id: 'stg_9', key: ApplicationStatus.APPROVED, label: 'طلب معتمد', color: 'emerald', order: 9, isFinal: true },
+    { id: 'stg_10', key: ApplicationStatus.AMOUNT_TRANSFERRED, label: 'تم تحويل المبلغ', color: 'blue', order: 10, isFinal: true },
+    { id: 'stg_11', key: ApplicationStatus.REJECTED, label: 'مرفوض', color: 'rose', order: 11, isFinal: true },
+    { id: 'stg_12', key: ApplicationStatus.CANCELLED_BY_CLIENT, label: 'إلغاء من العميل', color: 'slate', order: 12, isFinal: true }
+  ];
+
+  const [workflowStages, setWorkflowStages] = useState<WorkflowStageConfig[]>(() => {
+    try {
+      const saved = localStorage.getItem('cropsa_workflow_stages');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return DEFAULT_WORKFLOW_STAGE_CONFIGS;
+  });
+
+  const saveWorkflowStages = async (stages: WorkflowStageConfig[]) => {
+    const ordered = stages.map((s, idx) => ({ ...s, order: idx + 1 }));
+    setWorkflowStages(ordered);
+    try {
+      localStorage.setItem('cropsa_workflow_stages', JSON.stringify(ordered));
+    } catch {}
+    if (supabase) {
+      try {
+        await supabase.from('system_settings').upsert({
+          id: 'workflow_stages',
+          data: ordered,
+          updated_at: new Date().toISOString()
+        });
+      } catch (e) {
+        console.warn('Failed to persist workflow_stages:', e);
+      }
+    }
+  };
+
+  const syncSalesRepresentativesBatch = async (names: string[]) => {
+    const cleanNames = names.map(n => (n || '').trim()).filter(Boolean);
+    if (cleanNames.length === 0) return;
+    setSalesRepresentatives(prev => {
+      const merged = Array.from(new Set([...prev, ...cleanNames]));
+      if (merged.length === prev.length) return prev;
+      try {
+        localStorage.setItem('cropsa_sales_representatives', JSON.stringify(merged));
+      } catch {}
+      if (supabase) {
+        supabase.from('system_settings').upsert({
+          id: 'sales_representatives',
+          data: merged,
+          updated_at: new Date().toISOString()
+        }).catch(() => {});
+      }
+      return merged;
+    });
+  };
   const [financingPrograms, setFinancingPrograms] = useState<FinancingProgram[]>(() => {
     try {
       const saved = localStorage.getItem('cropsa_financing_programs');
@@ -921,7 +1016,9 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
           inboxMessagesRes,
           deletedInboxIdsRes,
           salesRepsRes,
-          salesTargetsRes
+          salesTargetsRes,
+          workflowStagesRes,
+          appQuestionsRes
         ] = await Promise.all([
           safeFetch(supabase!.from('system_settings').select('data').eq('id', 'branding').maybeSingle()),
           safeFetch(supabase!.from('companies').select('*')),
@@ -942,8 +1039,19 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
           safeFetch(supabase!.from('system_settings').select('data').eq('id', 'inbox_messages').maybeSingle()),
           safeFetch(supabase!.from('system_settings').select('data').eq('id', 'deleted_inbox_ids').maybeSingle()),
           safeFetch(supabase!.from('system_settings').select('data').eq('id', 'sales_representatives').maybeSingle()),
-          safeFetch(supabase!.from('system_settings').select('data').eq('id', 'sales_targets').maybeSingle())
+          safeFetch(supabase!.from('system_settings').select('data').eq('id', 'sales_targets').maybeSingle()),
+          safeFetch(supabase!.from('system_settings').select('data').eq('id', 'workflow_stages').maybeSingle()),
+          safeFetch(supabase!.from('system_settings').select('data').eq('id', 'application_questions').maybeSingle())
         ]);
+
+        if (workflowStagesRes?.data?.data && Array.isArray(workflowStagesRes.data.data) && workflowStagesRes.data.data.length > 0 && isMounted) {
+          setWorkflowStages(workflowStagesRes.data.data);
+          try { localStorage.setItem('cropsa_workflow_stages', JSON.stringify(workflowStagesRes.data.data)); } catch {}
+        }
+        if (appQuestionsRes?.data?.data && Array.isArray(appQuestionsRes.data.data) && isMounted) {
+          setApplicationQuestions(appQuestionsRes.data.data);
+          try { localStorage.setItem('cropsa_application_questions', JSON.stringify(appQuestionsRes.data.data)); } catch {}
+        }
 
         const isRemoteWiped = demoWipedRes?.data?.data?.wiped === true;
         const isLocalWiped = localStorage.getItem('cropsa_demo_data_wiped') === 'true';
@@ -4202,7 +4310,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       approvedAmount: Number(appData.approvedAmount) || 0,
       usedAmount: 0,
       monthlyInstallment: monthlyInst,
-      status: appData.status || ApplicationStatus.CLIENT_CONTACTED_EXPLAINED,
+      status: appData.status || (workflowStages[0]?.key as ApplicationStatus) || ApplicationStatus.NEW_CLIENT,
       salesmanName: appData.salesmanName || undefined,
       salesmanId: appData.salesmanId || undefined,
       documentLink: appData.documentLink || '',
@@ -8286,6 +8394,9 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       addApplicationQuestion,
       updateApplicationQuestion,
       deleteApplicationQuestion,
+      workflowStages,
+      saveWorkflowStages,
+      syncSalesRepresentativesBatch,
       addFinancingProgram,
       updateFinancingProgram,
       deleteFinancingProgram,
