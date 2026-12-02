@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import { useStore } from '../context/Store';
 import { Application, ApplicationDocument, ApplicationStatus, STATUS_ARABIC } from '../types';
-import { getLastUpdateTimestamp, isApplicationFinalized } from '../utils/businessDays';
+import { getLastUpdateTimestamp, isApplicationFinalized, getClientTypeBadge } from '../utils/businessDays';
 import { downloadMergedApplicationPdf } from '../utils/pdfBundle';
 import { compressImage } from '../utils/imageCompression';
 
@@ -703,6 +703,7 @@ export const ErpEmbeddedPortal: React.FC = () => {
                 >
                   <option value="FARMER">مزارع</option>
                   <option value="MERCHANT">تاجر</option>
+                  <option value="COMPANY">مؤسسة</option>
                   <option value="FARM_OWNER">صاحب مزرعة</option>
                   <option value="EQUIPMENT_OWNER">معدات وآلات</option>
                 </select>
@@ -1009,9 +1010,19 @@ export const ErpEmbeddedPortal: React.FC = () => {
                             <Phone className="h-3 w-3" /> {app.phoneNumber || 'بدون هاتف'}
                           </p>
                         </div>
-                        <span className="px-2.5 py-1 rounded-lg text-[11px] font-black bg-white border border-slate-200 text-slate-800 shrink-0">
-                          {getStageLabel(app.status)}
-                        </span>
+                        <div className="flex items-center gap-1.5 flex-wrap justify-end shrink-0">
+                          {(() => {
+                            const tb = getClientTypeBadge(app.profession);
+                            return (
+                              <span className={`px-2 py-1 rounded-lg text-[10px] font-black border ${tb.className}`}>
+                                {tb.label}
+                              </span>
+                            );
+                          })()}
+                          <span className="px-2.5 py-1 rounded-lg text-[11px] font-black bg-white border border-slate-200 text-slate-800">
+                            {getStageLabel(app.status)}
+                          </span>
+                        </div>
                       </div>
 
                       <div className="flex items-center gap-1.5 flex-wrap text-[10px] font-bold">

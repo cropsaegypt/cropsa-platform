@@ -58,7 +58,7 @@ import { InternalInstallmentCalculatorModal } from '../components/InternalInstal
 import { InternalInboxModal } from '../components/InternalInboxModal';
 import { WorkflowStagesManagerModal } from '../components/WorkflowStagesManagerModal';
 import { exportApplicationsToExcel, generateApplicationsSampleTemplate } from '../utils/applicationExcel';
-import { getApplicationSlaStatus, getQuickFollowUpShortcuts } from '../utils/businessDays';
+import { getApplicationSlaStatus, getQuickFollowUpShortcuts, getClientTypeBadge } from '../utils/businessDays';
 import { downloadMergedApplicationPdf } from '../utils/pdfBundle';
 
 const REJECTION_REASONS = [
@@ -1648,9 +1648,19 @@ export const Applications: React.FC = () => {
                     )}
                   </div>
                 </div>
-                <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${getStatusColor(app.status)}`}>
-                  {STATUS_ARABIC[app.status]}
-                </span>
+                <div className="flex items-center gap-1.5 flex-wrap justify-end shrink-0">
+                  {(() => {
+                    const tb = getClientTypeBadge(app.profession);
+                    return (
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${tb.className}`}>
+                        {tb.label}
+                      </span>
+                    );
+                  })()}
+                  <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${getStatusColor(app.status)}`}>
+                    {STATUS_ARABIC[app.status]}
+                  </span>
+                </div>
               </div>
 
               <div className="flex items-center justify-between text-xs text-slate-600 bg-slate-50 p-2.5 rounded-xl border border-slate-100 mb-3">
@@ -1885,9 +1895,19 @@ export const Applications: React.FC = () => {
                   </td>
                   <td className="px-5 py-3.5">
                     <div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
                       <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${getStatusColor(app.status)}`}>
                         {STATUS_ARABIC[app.status]}
                       </span>
+                      {(() => {
+                        const tb = getClientTypeBadge(app.profession);
+                        return (
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${tb.className}`}>
+                            {tb.label}
+                          </span>
+                        );
+                      })()}
+                    </div>
                       {app.status === ApplicationStatus.REJECTED && app.rejectionReason && (
                         <p className="text-[10px] text-rose-600 mt-1 line-clamp-1">
                           {app.rejectionReason}

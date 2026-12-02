@@ -163,3 +163,41 @@ export function getQuickFollowUpShortcuts(now: Date = new Date()): FollowUpShort
   ];
 }
 
+export interface ClientTypeBadge {
+  label: 'مزارع' | 'تاجر' | 'مؤسسة';
+  className: string;
+}
+
+/**
+ * Maps an application's profession/clientType string to a normalized Arabic client category badge
+ * (تاجر / مزارع / مؤسسة) to display alongside the application status.
+ */
+export function getClientTypeBadge(profession?: string): ClientTypeBadge {
+  const raw = (profession || '').trim();
+  const upper = raw.toUpperCase();
+
+  if (upper === 'MERCHANT' || upper === 'TRADER' || raw.includes('تاجر')) {
+    return {
+      label: 'تاجر',
+      className: 'bg-blue-50 text-blue-700 border-blue-200'
+    };
+  }
+  if (
+    upper === 'COMPANY' ||
+    upper === 'INSTITUTION' ||
+    upper === 'EQUIPMENT_OWNER' ||
+    raw.includes('مؤسسة') ||
+    raw.includes('شركة')
+  ) {
+    return {
+      label: 'مؤسسة',
+      className: 'bg-purple-50 text-purple-700 border-purple-200'
+    };
+  }
+  // Default / FARMER / FARM_OWNER / agricultural activity
+  return {
+    label: 'مزارع',
+    className: 'bg-emerald-50 text-emerald-700 border-emerald-200'
+  };
+}
+
