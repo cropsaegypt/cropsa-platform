@@ -652,11 +652,13 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         localStorage.setItem('cropsa_sales_representatives', JSON.stringify(merged));
       } catch {}
       if (supabase) {
-        supabase.from('system_settings').upsert({
-          id: 'sales_representatives',
-          data: merged,
-          updated_at: new Date().toISOString()
-        }).catch(() => {});
+        Promise.resolve(
+          supabase.from('system_settings').upsert({
+            id: 'sales_representatives',
+            data: merged,
+            updated_at: new Date().toISOString()
+          })
+        ).catch(() => {});
       }
       return merged;
     });
@@ -684,11 +686,13 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         localStorage.setItem('cropsa_users', JSON.stringify(updated));
       } catch {}
       if (supabase) {
-        supabase.from('system_settings').upsert({
-          id: 'users_data',
-          data: updated,
-          updated_at: new Date().toISOString()
-        }).catch(() => {});
+        Promise.resolve(
+          supabase.from('system_settings').upsert({
+            id: 'users_data',
+            data: updated,
+            updated_at: new Date().toISOString()
+          })
+        ).catch(() => {});
       }
       return updated;
     });
