@@ -24,11 +24,14 @@ import {
 import { useStore } from '../context/Store';
 import { ApplicationStatus, STATUS_ARABIC, Role } from '../types';
 import { exportApplicationsToExcel, generateApplicationsSampleTemplate } from '../utils/applicationExcel';
+import { analyzeExcelApplicationsWithAi } from '../services/gemini';
 
 interface ParsedAppRow {
   id: string;
   appId?: string;
   isUpdate: boolean;
+  isUnknownCompany: boolean;
+  aiProcessed?: boolean;
   clientName: string;
   clientNationalId: string;
   phoneNumber: string;
@@ -73,6 +76,8 @@ export const BulkApplicationsImportModal: React.FC<BulkApplicationsImportModalPr
   const [parsedRows, setParsedRows] = useState<ParsedAppRow[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isAiAnalyzing, setIsAiAnalyzing] = useState(false);
+  const [aiStatusBanner, setAiStatusBanner] = useState<{ usedGemini: boolean; total: number; unknownCount: number } | null>(null);
   const [importSummary, setImportSummary] = useState<{ count: number; updatedCount: number; errors: string[] } | null>(null);
 
   // Global Defaults for the entire batch
@@ -213,13 +218,13 @@ export const BulkApplicationsImportModal: React.FC<BulkApplicationsImportModalPr
     return { id: 'default_prg', name: programInput.trim() };
   };
 
-  // Handle Excel File Upload
+  // Handle Excel File Upload with Mandatory AI Pre-Processing
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = (evt) => {
+    reader.onload = async (evt) => {
       try {
         const data = new Uint8Array(evt.target?.result as ArrayBuffer);
         const workbook = XLSX.read(data, { type: 'array' });
@@ -232,180 +237,84 @@ export const BulkApplicationsImportModal: React.FC<BulkApplicationsImportModalPr
           return;
         }
 
-        const rows: ParsedAppRow[] = [];
+        setIsAiAnalyzing(true);
+        setAiStatusBanner(null);
+        setImportSummary(null);
 
-        rawJson.forEach((row, idx) => {
-          // Normalize column names
-          const normalized: Record<string, any> = {};
-          Object.keys(row).forEach(k => {
-            const cleanKey = k.trim().toLowerCase()
-              .replace(/[\s\-_()]/g, '')
-              .replace(/أ|إ|آ/g, 'ا')
-              .replace(/ة/g, 'ه');
-            normalized[cleanKey] = row[k];
-          });
+        const normTxt = (s?: string) => (s || '').trim().toLowerCase()
+          .replace(/[أإآا]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ');
+        const normPhone = (p?: string) => (p || '').replace(/\D/g, '').replace(/^20/, '').replace(/^0+/, '');
 
-          // Detect Application ID (for updating existing cases)
-          const rawAppId = String(
-            normalized['رقمالطلبid'] || normalized['رقمالطلب'] || normalized['كودالطلب'] || 
-            normalized['رقمالحاله'] || normalized['id'] || normalized['appid'] || 
-            normalized['applicationid'] || ''
-          ).trim();
+        const aiRes = await analyzeExcelApplicationsWithAi({
+          rawRows: rawJson,
+          companies: companies.map(c => ({ id: c.id, name: c.name, code: c.code })),
+          programs: (financingPrograms || []).map(p => ({ id: p.id, name: p.name, companyId: p.companyId, code: p.code })),
+          defaultSubmittedAt: globalSubmittedAt,
+          defaultLastStageDate: globalLastStageDate
+        });
 
-          const existingApp = rawAppId ? applications.find(a => a.id === rawAppId) : undefined;
+        const rows: ParsedAppRow[] = aiRes.rows.map((aiRow, idx) => {
+          // Smart matching against existing applications by ID -> National ID -> Phone -> Client Name
+          const existingApp =
+            (aiRow.appId ? applications.find(a => a.id === aiRow.appId) : undefined) ||
+            (aiRow.clientNationalId && aiRow.clientNationalId.length === 14
+              ? applications.find(a => a.clientNationalId === aiRow.clientNationalId)
+              : undefined) ||
+            (normPhone(aiRow.phoneNumber).length >= 9
+              ? applications.find(a => normPhone(a.phoneNumber || a.clientPhone) === normPhone(aiRow.phoneNumber))
+              : undefined) ||
+            applications.find(a => normTxt(a.clientName) === normTxt(aiRow.clientName));
+
           const isUpdate = Boolean(existingApp);
-          const appId = rawAppId || undefined;
+          const appId = existingApp?.id || aiRow.appId || undefined;
 
-          const clientName = String(
-            normalized['اسمالعميل'] || normalized['العميل'] || normalized['الاسم'] || 
-            normalized['clientname'] || normalized['name'] || existingApp?.clientName || ''
-          ).trim();
+          const resolvedCompanyId = aiRow.companyId || existingApp?.companyId || '';
+          const matchedCompObj = resolvedCompanyId ? companies.find(c => c.id === resolvedCompanyId) : undefined;
+          const isUnknownCompany = !matchedCompObj;
 
-          if (!clientName) return; // Skip empty name rows
+          const isMissingNid = !aiRow.clientNationalId || aiRow.clientNationalId.length !== 14;
+          const finalNid = isMissingNid ? (existingApp?.clientNationalId && !existingApp.clientNationalId.startsWith('TEMP-') ? existingApp.clientNationalId : '') : aiRow.clientNationalId;
 
-          const rawNid = String(
-            normalized['الرقمالقومي'] || normalized['القومي'] || normalized['بطاقه'] || 
-            normalized['nationalid'] || normalized['nid'] || existingApp?.clientNationalId || ''
-          ).replace(/\D/g, '');
-
-          const isMissingNid = !rawNid || rawNid.length !== 14;
-          const finalNid = isMissingNid ? '' : rawNid;
-
-          const phone = String(
-            normalized['رقمموبايل'] || normalized['الهاتف'] || normalized['الموبايل'] || 
-            normalized['تليفون'] || normalized['phone'] || normalized['mobile'] || 
-            normalized['رقمPhone'] || existingApp?.phoneNumber || ''
-          ).trim();
-
-          const whatsapp = String(
-            normalized['الواتساب'] || normalized['واتساب'] || normalized['whatsapp'] || 
-            normalized['رقمwhatsapp'] || existingApp?.whatsappNumber || phone
-          ).trim();
-
-          const gov = String(
-            normalized['المحافظه'] || normalized['محافظه'] || normalized['governorate'] || 
-            existingApp?.governorate || 'القاهرة'
-          ).trim();
-
-          const profession = String(
-            normalized['المهنه'] || normalized['الوظيفه'] || normalized['النشاط'] || 
-            normalized['profession'] || existingApp?.profession || 'تاجر'
-          ).trim();
-
-          const description = String(
-            normalized['ملاحظات'] || normalized['وصف'] || normalized['ملاحظاتوتفاصيل'] || 
-            normalized['notes'] || normalized['description'] || existingApp?.description || 'طلب تقسيط مستورد عبر شيت إكسيل'
-          ).trim();
-
-          const rejectionReason = String(
-            normalized['سببالرفض'] || normalized['سببالرفضانوcolumn'] || normalized['سببالرفضانوجد'] || 
-            normalized['rejectionreason'] || existingApp?.rejectionReason || ''
-          ).trim();
-
-          const salesmanName = String(
-            normalized['اسمالمندوب'] || normalized['المندوب'] || normalized['المبيعات'] || 
-            normalized['salesman'] || normalized['salesmanname'] || existingApp?.salesmanName || ''
-          ).trim();
-
-          const requestedAmount = parseSmartAmount(
-            normalized['المبلغالمطلوبجنيه'] || normalized['المبلغالمطلوب'] || normalized['مبلغالطلب'] || 
-            normalized['المطلوب'] || normalized['requestedamount'] || normalized['amount'] || 
-            existingApp?.requestedAmount || 50000
-          );
-
-          // Status matching
-          const statusRaw = String(
-            normalized['حالهالطلب'] || normalized['الحاله'] || normalized['المرحله'] || 
-            normalized['status'] || normalized['stage'] || ''
-          );
-          const status = statusRaw ? parseSmartStatus(statusRaw) : (existingApp?.status || ApplicationStatus.APPROVED);
-
-          const isApprovedStatus = status === ApplicationStatus.APPROVED || 
-                                   status === ApplicationStatus.CONTRACT_SIGNING || 
-                                   status === ApplicationStatus.AMOUNT_TRANSFERRED;
-
-          const rawApprovedStr = normalized['المبلغالمعتمدجنيه'] || normalized['المبلغالمعتمد'] || 
-                                normalized['المعتمد'] || normalized['مبلغالتمويل'] || normalized['approvedamount'];
-          
-          const approvedAmount = rawApprovedStr 
-            ? parseSmartAmount(rawApprovedStr) 
-            : (existingApp?.approvedAmount !== undefined ? existingApp.approvedAmount : (isApprovedStatus ? requestedAmount : 0));
-
-          let durationMonths = parseInt(String(
-            normalized['مدهالتقسيطشهور'] || normalized['المده'] || normalized['مدهالتقسيط'] || 
-            normalized['الشهور'] || normalized['duration'] || normalized['months'] || 
-            existingApp?.durationMonths || ''
-          ));
-
-          if (!durationMonths || isNaN(durationMonths)) {
-            const durationMatch = description.match(/(?:على|خلال|لمدة|مدة)\s*(\d+)\s*(?:شهر|شهور|أشهر|months?)/i) || 
-                                  description.match(/(\d+)\s*(?:شهر|شهور|أشهر)/i);
-            if (durationMatch) {
-              durationMonths = parseInt(durationMatch[1], 10);
-            } else {
-              durationMonths = existingApp?.durationMonths || 12;
-            }
-          }
-
-          // Company matching
-          const companyRaw = String(
-            normalized['شركهالتمويل'] || normalized['الشركه'] || normalized['البنك'] || 
-            normalized['اسمبانك'] || normalized['company'] || normalized['bank'] || 
-            existingApp?.companyName || ''
-          ).trim();
-          const matchedComp = matchCompany(companyRaw);
-
-          // Program matching
-          const programRaw = String(
-            normalized['البرنامجالتمويلي'] || normalized['البرنامج'] || normalized['نوعالبرنامج'] || 
-            normalized['program'] || existingApp?.selectedProgramName || ''
-          ).trim();
-          const matchedProg = matchProgram(matchedComp.id, programRaw);
-
-          // Submitted date (دخل من امتي)
-          const submittedRaw = normalized['تاريخالتقديم'] || normalized['تاريخالدخول'] || 
-                              normalized['تاريخالطلب'] || normalized['submittedat'] || normalized['date'] || 
-                              existingApp?.submittedAt;
-          const submittedAt = parseSmartDateStr(submittedRaw, globalSubmittedAt);
-
-          // Last stage date (واخر مرحلة كانت يوم كام)
-          const lastStageRaw = normalized['تاريخاخرمرحله'] || normalized['تاريخالتحديث'] || 
-                              normalized['تاريخالموافقه'] || normalized['laststagedate'] || normalized['updatedat'] || 
-                              existingApp?.lastStageDate;
-          const lastStageDate = parseSmartDateStr(lastStageRaw, globalLastStageDate);
-
-          rows.push({
+          return {
             id: `row_${Date.now()}_${idx}`,
             appId,
             isUpdate,
-            clientName,
+            isUnknownCompany,
+            aiProcessed: true,
+            clientName: aiRow.clientName || existingApp?.clientName || '',
             clientNationalId: finalNid,
-            phoneNumber: phone,
-            whatsappNumber: whatsapp,
-            governorate: gov,
-            profession,
-            requestedAmount,
-            approvedAmount,
-            durationMonths,
-            companyId: matchedComp.id,
-            companyName: matchedComp.name,
-            programId: matchedProg.id,
-            programName: matchedProg.name,
-            status,
-            submittedAt,
-            lastStageDate,
-            description,
-            isMissingNid,
-            rejectionReason: rejectionReason || existingApp?.rejectionReason,
-            salesmanName: salesmanName || existingApp?.salesmanName
-          });
+            phoneNumber: aiRow.phoneNumber || existingApp?.phoneNumber || '',
+            whatsappNumber: aiRow.whatsappNumber || aiRow.phoneNumber || existingApp?.whatsappNumber || '',
+            governorate: aiRow.governorate || existingApp?.governorate || 'القاهرة',
+            profession: aiRow.profession || existingApp?.profession || 'تاجر',
+            requestedAmount: aiRow.requestedAmount || existingApp?.requestedAmount || 0,
+            approvedAmount: aiRow.approvedAmount ?? existingApp?.approvedAmount ?? 0,
+            durationMonths: aiRow.durationMonths || existingApp?.durationMonths || 12,
+            companyId: matchedCompObj ? matchedCompObj.id : '',
+            companyName: matchedCompObj ? matchedCompObj.name : (aiRow.companyName || 'جهة غير معروفة'),
+            programId: aiRow.programId || existingApp?.selectedProgramId || '',
+            programName: aiRow.programName || existingApp?.selectedProgramName || '',
+            status: aiRow.status || existingApp?.status || ApplicationStatus.CLIENT_CONTACTED_EXPLAINED,
+            submittedAt: aiRow.submittedAt || (existingApp?.submittedAt ? existingApp.submittedAt.split('T')[0] : globalSubmittedAt),
+            lastStageDate: aiRow.lastStageDate || globalLastStageDate,
+            description: aiRow.description || existingApp?.description || 'حالة مستوردة ومعالجة بالذكاء الاصطناعي',
+            isMissingNid: !finalNid,
+            rejectionReason: aiRow.rejectionReason || existingApp?.rejectionReason,
+            salesmanName: aiRow.salesmanName || existingApp?.salesmanName
+          };
         });
 
         setParsedRows(rows);
-        setImportSummary(null);
+        setAiStatusBanner({
+          usedGemini: aiRes.usedGemini,
+          total: rows.length,
+          unknownCount: rows.filter(r => r.isUnknownCompany).length
+        });
       } catch (err) {
         console.error('Failed to parse excel file:', err);
-        alert('حدث خطأ أثناء قراءة ملف الإكسيل. تأكد من سلامة تنسيق الملف.');
+        alert('حدث خطأ أثناء قراءة أو تحليل ملف الإكسيل بالذكاء الاصطناعي. تأكد من سلامة تنسيق الملف.');
+      } finally {
+        setIsAiAnalyzing(false);
       }
     };
     reader.readAsArrayBuffer(file);
@@ -432,6 +341,7 @@ export const BulkApplicationsImportModal: React.FC<BulkApplicationsImportModalPr
       ...row,
       companyId: globalCompanyId,
       companyName: targetComp?.name || row.companyName,
+      isUnknownCompany: !targetComp,
       programId: targetProg?.id || row.programId,
       programName: targetProg?.name || row.programName,
       status: globalStatus,
@@ -450,9 +360,10 @@ export const BulkApplicationsImportModal: React.FC<BulkApplicationsImportModalPr
         return {
           ...r,
           companyId: value,
-          companyName: comp?.name || r.companyName,
+          companyName: comp?.name || 'جهة غير معروفة',
+          isUnknownCompany: !comp,
           programId: compProgs[0]?.id || '',
-          programName: compProgs[0]?.name || 'البرنامج المباشر'
+          programName: compProgs[0]?.name || (comp ? 'البرنامج المباشر' : '')
         };
       }
       if (field === 'programId') {
@@ -503,9 +414,10 @@ export const BulkApplicationsImportModal: React.FC<BulkApplicationsImportModalPr
             status: row.status,
             submittedAt: row.submittedAt ? `${row.submittedAt}T10:00:00.000Z` : new Date().toISOString(),
             lastStageDate: row.lastStageDate ? `${row.lastStageDate}T12:00:00.000Z` : new Date().toISOString(),
-            companyId: row.companyId,
+            companyId: row.companyId || '',
             companyName: row.companyName,
-            assignedCompanyIds: [row.companyId],
+            isUnknownCompany: row.isUnknownCompany || !row.companyId,
+            assignedCompanyIds: row.companyId ? [row.companyId] : [],
             selectedProgramId: row.programId,
             selectedProgramName: row.programName,
             programInterestRate: prog?.interestRate || 0,
@@ -643,8 +555,23 @@ export const BulkApplicationsImportModal: React.FC<BulkApplicationsImportModalPr
             </div>
           )}
 
+          {/* AI Analyzing Loading State */}
+          {isAiAnalyzing && (
+            <div className="border-2 border-indigo-200 rounded-3xl p-10 text-center bg-indigo-50/60 flex flex-col items-center justify-center space-y-3 animate-pulse">
+              <div className="h-14 w-14 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-md">
+                <Sparkles className="h-7 w-7 animate-spin" />
+              </div>
+              <h4 className="font-black text-indigo-950 text-base">
+                جاري معالجة وتحليل شيت الإكسيل بالذكاء الاصطناعي أولاً...
+              </h4>
+              <p className="text-xs text-indigo-700 max-w-md">
+                يتم الآن مطابقة أسماء العملاء والأرقام القومية والهواتف مع الحالات القائمة، واستخراج المراحل والجهات غير المعروفة تلقائياً.
+              </p>
+            </div>
+          )}
+
           {/* Upload Dropzone / Button if empty */}
-          {parsedRows.length === 0 && !importSummary && (
+          {parsedRows.length === 0 && !importSummary && !isAiAnalyzing && (
             <div className="border-2 border-dashed border-slate-300 hover:border-sky-500 rounded-3xl p-8 sm:p-12 text-center bg-slate-50/50 hover:bg-sky-50/20 transition-all flex flex-col items-center justify-center gap-3">
               <input
                 ref={fileInputRef}
@@ -698,6 +625,25 @@ export const BulkApplicationsImportModal: React.FC<BulkApplicationsImportModalPr
           {/* Loaded Rows Configuration Section */}
           {parsedRows.length > 0 && (
             <div className="space-y-4">
+              {aiStatusBanner && (
+                <div className={`p-3.5 rounded-2xl border flex items-center justify-between flex-wrap gap-2 text-xs ${
+                  aiStatusBanner.unknownCount > 0
+                    ? 'bg-amber-50 border-amber-300 text-amber-950'
+                    : 'bg-indigo-50 border-indigo-200 text-indigo-950'
+                }`}>
+                  <div className="flex items-center gap-2 font-bold">
+                    <Sparkles className="h-4 w-4 text-indigo-600 shrink-0" />
+                    <span>
+                      تمت المعالجة بالذكاء الاصطناعي ({aiStatusBanner.usedGemini ? 'Gemini AI' : 'المحلل الذكي'}) لعدد {aiStatusBanner.total} صف:
+                      {' '}<strong className="text-amber-800">{updateCasesCount} تحديث لحالات قائمة</strong>
+                      {' '}و <strong className="text-emerald-700">{newCasesCount} حالة جديدة ستُضاف</strong>
+                      {aiStatusBanner.unknownCount > 0 && (
+                        <> — <strong className="text-amber-900 bg-amber-200/80 px-2 py-0.5 rounded-md">⚠️ {aiStatusBanner.unknownCount} حالة بجهة غير معروفة (مظللة بالأصفر)</strong></>
+                      )}
+                    </span>
+                  </div>
+                </div>
+              )}
               
               {/* Batch Configuration Header (التعيين الموحد للدفعة) */}
               <div className="p-4 bg-sky-50/80 border border-sky-200 rounded-2xl space-y-3">
@@ -888,21 +834,37 @@ export const BulkApplicationsImportModal: React.FC<BulkApplicationsImportModalPr
                       const rowCompPrograms = (financingPrograms || []).filter(p => p.companyId === row.companyId && p.active !== false);
 
                       return (
-                        <tr key={row.id} className={`transition-colors ${row.isUpdate ? 'bg-amber-50/30 hover:bg-amber-50/60' : 'hover:bg-sky-50/40'}`}>
+                        <tr
+                          key={row.id}
+                          className={`transition-colors ${
+                            row.isUnknownCompany
+                              ? 'bg-amber-100/80 hover:bg-amber-100 border-r-4 border-r-amber-500'
+                              : row.isUpdate
+                              ? 'bg-sky-50/30 hover:bg-sky-50/60'
+                              : 'hover:bg-emerald-50/30'
+                          }`}
+                        >
                           <td className="p-2.5 text-center text-slate-400 font-mono">{idx + 1}</td>
                           
                           {/* Operation type badge */}
                           <td className="p-2 text-center">
-                            {row.isUpdate ? (
-                              <span className="inline-flex items-center gap-1 bg-amber-100 text-amber-900 border border-amber-300 px-2 py-0.5 rounded-lg font-black text-[10px]" title={`سيتم تحديث الطلب القائم رقم: ${row.appId}`}>
-                                <RefreshCw className="h-2.5 w-2.5 text-amber-700 animate-spin" />
-                                <span>تحديث</span>
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 bg-emerald-100 text-emerald-900 border border-emerald-300 px-2 py-0.5 rounded-lg font-black text-[10px]">
-                                <span>جديد +</span>
-                              </span>
-                            )}
+                            <div className="flex flex-col items-center gap-1">
+                              {row.isUpdate ? (
+                                <span className="inline-flex items-center gap-1 bg-sky-100 text-sky-900 border border-sky-300 px-2 py-0.5 rounded-lg font-black text-[10px]" title={`سيتم تحديث الطلب القائم رقم: ${row.appId}`}>
+                                  <RefreshCw className="h-2.5 w-2.5 text-sky-700" />
+                                  <span>تحديث</span>
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 bg-emerald-100 text-emerald-900 border border-emerald-300 px-2 py-0.5 rounded-lg font-black text-[10px]">
+                                  <span>جديد +</span>
+                                </span>
+                              )}
+                              {row.isUnknownCompany && (
+                                <span className="inline-flex items-center bg-amber-200 text-amber-950 border border-amber-400 px-1.5 py-0.5 rounded text-[9px] font-black">
+                                  ⚠️ جهة غير معروفة
+                                </span>
+                              )}
+                            </div>
                           </td>
 
                           {/* Client Name */}
@@ -978,8 +940,13 @@ export const BulkApplicationsImportModal: React.FC<BulkApplicationsImportModalPr
                             <select
                               value={row.companyId}
                               onChange={e => handleUpdateRow(row.id, 'companyId', e.target.value)}
-                              className="w-36 p-1.5 text-xs font-bold bg-white border border-slate-200 rounded-lg focus:border-sky-500"
+                              className={`w-40 p-1.5 text-xs font-bold rounded-lg border focus:border-sky-500 ${
+                                row.isUnknownCompany
+                                  ? 'bg-amber-50 border-amber-400 text-amber-950'
+                                  : 'bg-white border-slate-200'
+                              }`}
                             >
+                              <option value="">-- جهة غير معروفة (اختر) --</option>
                               {companies.map(c => (
                                 <option key={c.id} value={c.id}>{c.name}</option>
                               ))}
@@ -1007,16 +974,11 @@ export const BulkApplicationsImportModal: React.FC<BulkApplicationsImportModalPr
                             <select
                               value={row.status}
                               onChange={e => handleUpdateRow(row.id, 'status', e.target.value as ApplicationStatus)}
-                              className="w-36 p-1.5 text-xs font-bold bg-white border border-slate-200 rounded-lg"
+                              className="w-44 p-1.5 text-xs font-bold bg-white border border-slate-200 rounded-lg"
                             >
-                              <option value={ApplicationStatus.APPROVED}>طلب معتمد (Approved)</option>
-                              <option value={ApplicationStatus.AMOUNT_TRANSFERRED}>تم تحويل المبلغ (Transferred)</option>
-                              <option value={ApplicationStatus.CONTRACT_SIGNING}>توقيع عقود (Contract)</option>
-                              <option value={ApplicationStatus.FIELD_INVESTIGATION}>الاستعلام الميداني</option>
-                              <option value={ApplicationStatus.ISCORE_CHECK}>استعلام I-Score</option>
-                              <option value={ApplicationStatus.PAPER_REVIEW}>مراجعة الأوراق</option>
-                              <option value={ApplicationStatus.RECEIVED}>طلب مستلم جديد</option>
-                              <option value={ApplicationStatus.REJECTED}>مرفوض (Rejected)</option>
+                              {Object.values(ApplicationStatus).map(st => (
+                                <option key={st} value={st}>{STATUS_ARABIC[st] || st}</option>
+                              ))}
                             </select>
                           </td>
 

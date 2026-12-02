@@ -701,6 +701,9 @@ export interface Application {
   followUpBy?: string;
   followUpByName?: string;
 
+  // Unknown entity / incomplete data flag (highlighted in yellow)
+  isUnknownCompany?: boolean;
+
   // Branch Transfer Request (requested by Branch Manager to relocate case)
   branchTransferRequest?: {
     targetBranchId: string;

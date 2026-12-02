@@ -212,6 +212,19 @@ export const Applications: React.FC = () => {
   const [historyStageFilter, setHistoryStageFilter] = useState<string>('ALL');
   const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
 
+  // Quick Complete Modal state (for updating Company, Program & remaining details fast)
+  const [quickCompleteApp, setQuickCompleteApp] = useState<Application | null>(null);
+  const [qcCompanyId, setQcCompanyId] = useState<string>('');
+  const [qcProgramId, setQcProgramId] = useState<string>('');
+  const [qcStatus, setQcStatus] = useState<ApplicationStatus>(ApplicationStatus.CLIENT_CONTACTED_EXPLAINED);
+  const [qcNationalId, setQcNationalId] = useState<string>('');
+  const [qcPhone, setQcPhone] = useState<string>('');
+  const [qcGovernorate, setQcGovernorate] = useState<string>('');
+  const [qcRequestedAmount, setQcRequestedAmount] = useState<number>(0);
+  const [qcApprovedAmount, setQcApprovedAmount] = useState<number>(0);
+  const [qcSalesmanName, setQcSalesmanName] = useState<string>('');
+  const [isSavingQc, setIsSavingQc] = useState<boolean>(false);
+
   useEffect(() => {
     if (selectedApp) {
       setUpdateStageStatus(selectedApp.status);
@@ -785,6 +798,84 @@ export const Applications: React.FC = () => {
     });
   };
 
+  const getIncompleteFlags = (app: Application) => {
+    const hasValidCompany = Boolean(
+      (app.companyId && companies.some(c => c.id === app.companyId)) ||
+      (app.assignedCompanyIds && app.assignedCompanyIds.some(cid => companies.some(c => c.id === cid)))
+    );
+    const isUnknownCompany = Boolean(app.isUnknownCompany) || !hasValidCompany;
+    const isMissingProgram = !app.selectedProgramId && !app.selectedProgramName;
+    const isMissingDetails = !app.clientNationalId || app.clientNationalId.startsWith('TEMP-') || !app.phoneNumber;
+    return {
+      isUnknownCompany,
+      isMissingProgram,
+      isMissingDetails,
+      needsYellowHighlight: isUnknownCompany
+    };
+  };
+
+  const openQuickComplete = (app: Application) => {
+    const validCompId = app.companyId && companies.some(c => c.id === app.companyId)
+      ? app.companyId
+      : (app.assignedCompanyIds?.find(cid => companies.some(c => c.id === cid)) || '');
+    setQuickCompleteApp(app);
+    setQcCompanyId(validCompId);
+    setQcProgramId(app.selectedProgramId || '');
+    setQcStatus(app.status);
+    setQcNationalId(app.clientNationalId && !app.clientNationalId.startsWith('TEMP-') ? app.clientNationalId : '');
+    setQcPhone(app.phoneNumber || app.clientPhone || '');
+    setQcGovernorate(app.governorate || 'القاهرة');
+    setQcRequestedAmount(Number(app.requestedAmount) || 0);
+    setQcApprovedAmount(Number(app.approvedAmount) || 0);
+    setQcSalesmanName(app.salesmanName || '');
+  };
+
+  const handleSaveQuickComplete = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickCompleteApp) return;
+    setIsSavingQc(true);
+    try {
+      const nowStr = new Date().toISOString();
+      const compObj = qcCompanyId ? companies.find(c => c.id === qcCompanyId) : undefined;
+      const progObj = qcProgramId ? (financingPrograms || []).find(p => p.id === qcProgramId) : undefined;
+
+      const historyEntry = {
+        action: qcStatus !== quickCompleteApp.status ? qcStatus : 'UPDATED',
+        timestamp: nowStr,
+        performedBy: currentUser.id,
+        performedByName: currentUser.name,
+        details: `⚡ استكمال وتحديث سريع: ${compObj ? `الشركة (${compObj.name})` : 'جهة غير محددة'}${progObj ? ` | البرنامج (${progObj.name})` : ''}`
+      };
+
+      const updates: Partial<Application> = {
+        companyId: compObj ? compObj.id : '',
+        companyName: compObj ? compObj.name : 'جهة غير معروفة',
+        assignedCompanyIds: compObj ? [compObj.id] : [],
+        isUnknownCompany: !compObj,
+        selectedProgramId: progObj?.id || qcProgramId || undefined,
+        selectedProgramName: progObj?.name || quickCompleteApp.selectedProgramName || undefined,
+        programInterestRate: progObj?.interestRate ?? quickCompleteApp.programInterestRate,
+        programAdminFeePercent: progObj?.adminFeePercent ?? quickCompleteApp.programAdminFeePercent,
+        status: qcStatus,
+        clientNationalId: qcNationalId.trim() || quickCompleteApp.clientNationalId,
+        phoneNumber: qcPhone.trim() || quickCompleteApp.phoneNumber,
+        whatsappNumber: qcPhone.trim() || quickCompleteApp.whatsappNumber || quickCompleteApp.phoneNumber,
+        governorate: qcGovernorate.trim() || quickCompleteApp.governorate,
+        requestedAmount: Number(qcRequestedAmount) || 0,
+        totalAmount: Number(qcRequestedAmount) || 0,
+        approvedAmount: Number(qcApprovedAmount) || 0,
+        salesmanName: qcSalesmanName.trim() || undefined,
+        lastStageDate: nowStr,
+        history: [historyEntry, ...(quickCompleteApp.history || [])]
+      };
+
+      await updateApplication(quickCompleteApp.id, updates);
+      setQuickCompleteApp(null);
+    } finally {
+      setIsSavingQc(false);
+    }
+  };
+
   const availableStatuses = (currentUser.role === Role.ADMIN || currentUser.role === Role.SUPER_ADMIN)
     ? Object.values(ApplicationStatus)
     : companyStatuses;
@@ -1345,19 +1436,24 @@ export const Applications: React.FC = () => {
                     <div className="p-2.5 space-y-2.5 overflow-y-auto flex-1">
                       {stageApps.map(app => {
                         const sla = getApplicationSlaStatus(app);
-                        const compName = app.companyName || companies.find(c => c.id === app.companyId || app.assignedCompanyIds?.includes(c.id))?.name || 'غير محدد';
+                        const inc = getIncompleteFlags(app);
+                        const compName = inc.isUnknownCompany
+                          ? 'جهة غير معروفة'
+                          : (app.companyName || companies.find(c => c.id === app.companyId || app.assignedCompanyIds?.includes(c.id))?.name || 'غير محدد');
                         return (
                           <div
                             key={app.id}
                             onClick={() => { setSelectedApp(app); setIsEditing(false); setNextStatus(''); setIsRejecting(false); }}
                             className={`p-3.5 rounded-xl border transition-all cursor-pointer shadow-2xs hover:shadow-md space-y-2 ${
-                              sla.isRedAlert
+                              inc.needsYellowHighlight
+                                ? 'bg-amber-100/80 border-amber-400 border-r-4 border-r-amber-500 hover:bg-amber-100'
+                                : sla.isRedAlert
                                 ? 'bg-rose-50/95 border-rose-300 border-r-4 border-r-rose-600 hover:bg-rose-100/70'
                                 : 'bg-white border-slate-200 hover:border-crobsa-400'
                             }`}
                           >
                             <div className="flex items-start justify-between gap-2">
-                              <p className={`font-black text-xs leading-snug ${sla.isRedAlert ? 'text-rose-900' : 'text-slate-900'}`}>
+                              <p className={`font-black text-xs leading-snug ${inc.needsYellowHighlight ? 'text-amber-950' : sla.isRedAlert ? 'text-rose-900' : 'text-slate-900'}`}>
                                 {app.clientName}
                               </p>
                               <span className="text-[10px] font-mono text-slate-400 shrink-0">
@@ -1367,6 +1463,11 @@ export const Applications: React.FC = () => {
 
                             {/* Badges */}
                             <div className="flex items-center gap-1 flex-wrap">
+                              {inc.isUnknownCompany && (
+                                <span className="bg-amber-200 text-amber-950 border border-amber-400 text-[10px] font-black px-1.5 py-0.5 rounded">
+                                  ⚠️ جهة غير معروفة
+                                </span>
+                              )}
                               {sla.isOver5BusinessDays && (
                                 <span className="bg-rose-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded">
                                   ⏰ متأخر ({sla.businessDaysSinceSubmitted} يوم)
@@ -1399,12 +1500,28 @@ export const Applications: React.FC = () => {
                               </span>
                             </div>
 
-                            {(app.salesmanName || (app.submittedBy && getUserName(app.submittedBy))) && (
-                              <div className="text-[10px] text-blue-700 font-bold flex items-center gap-1">
-                                <UserCheck className="w-3 h-3" />
-                                <span>مندوب: {app.salesmanName || getUserName(app.submittedBy)}</span>
-                              </div>
-                            )}
+                            <div className="flex items-center justify-between gap-2 pt-1">
+                              {(app.salesmanName || (app.submittedBy && getUserName(app.submittedBy))) ? (
+                                <div className="text-[10px] text-blue-700 font-bold flex items-center gap-1 truncate">
+                                  <UserCheck className="w-3 h-3 shrink-0" />
+                                  <span className="truncate">مندوب: {app.salesmanName || getUserName(app.submittedBy)}</span>
+                                </div>
+                              ) : <span />}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openQuickComplete(app);
+                                }}
+                                className={`px-2 py-1 rounded-lg text-[10px] font-black transition-colors cursor-pointer shrink-0 ${
+                                  inc.needsYellowHighlight || inc.isMissingProgram || inc.isMissingDetails
+                                    ? 'bg-amber-500 hover:bg-amber-600 text-white shadow-xs'
+                                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                                }`}
+                              >
+                                ⚡ استكمال سريع
+                              </button>
+                            </div>
                           </div>
                         );
                       })}
@@ -1422,12 +1539,15 @@ export const Applications: React.FC = () => {
         <div className="block lg:hidden divide-y divide-slate-100">
           {filteredApps.map(app => {
             const sla = getApplicationSlaStatus(app);
+            const inc = getIncompleteFlags(app);
             return (
             <div 
               key={app.id}
               onClick={() => { setSelectedApp(app); setIsEditing(false); setNextStatus(''); setIsRejecting(false); }}
               className={`p-4 transition-colors cursor-pointer ${
-                sla.isRedAlert
+                inc.needsYellowHighlight
+                  ? 'bg-amber-100/80 hover:bg-amber-100 border-r-4 border-r-amber-500'
+                  : sla.isRedAlert
                   ? 'bg-rose-50/90 hover:bg-rose-100/80 border-r-4 border-r-rose-600'
                   : app.isUrgent
                   ? 'bg-amber-50/20 hover:bg-slate-50'
@@ -1437,7 +1557,12 @@ export const Applications: React.FC = () => {
               <div className="flex items-start justify-between gap-2 mb-2">
                 <div>
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    <p className={`font-bold text-sm ${sla.isRedAlert ? 'text-rose-800' : 'text-slate-900'}`}>{app.clientName}</p>
+                    <p className={`font-bold text-sm ${inc.needsYellowHighlight ? 'text-amber-950' : sla.isRedAlert ? 'text-rose-800' : 'text-slate-900'}`}>{app.clientName}</p>
+                    {inc.isUnknownCompany && (
+                      <span className="bg-amber-200 text-amber-950 border border-amber-400 text-[10px] font-black px-1.5 py-0.5 rounded flex items-center gap-1">
+                        ⚠️ جهة غير معروفة
+                      </span>
+                    )}
                     {sla.isOver5BusinessDays && (
                       <span className="bg-rose-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-1 shadow-xs" title="تجاوز 5 أيام عمل بدون قبول أو رفض (باستثناء الجمعة والسبت)">
                         ⏰ متأخر ({sla.businessDaysSinceSubmitted} يوم عمل)
@@ -1555,6 +1680,22 @@ export const Applications: React.FC = () => {
                     </button>
                   )}
 
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openQuickComplete(app);
+                    }}
+                    className={`px-2.5 py-1.5 text-xs font-bold rounded-lg transition-colors cursor-pointer flex items-center gap-1 ${
+                      inc.needsYellowHighlight || inc.isMissingProgram || inc.isMissingDetails
+                        ? 'bg-amber-500 hover:bg-amber-600 text-white'
+                        : 'bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200'
+                    }`}
+                  >
+                    <Zap className="h-3.5 w-3.5" />
+                    <span>استكمال</span>
+                  </button>
+
                   <button 
                     type="button"
                     onClick={() => { setSelectedApp(app); setIsEditing(false); setNextStatus(''); setIsRejecting(false); }}
@@ -1605,11 +1746,14 @@ export const Applications: React.FC = () => {
             <tbody className="divide-y divide-slate-100">
               {filteredApps.map(app => {
                 const sla = getApplicationSlaStatus(app);
+                const inc = getIncompleteFlags(app);
                 return (
                 <tr
                   key={app.id}
                   className={`transition-colors group ${
-                    sla.isRedAlert
+                    inc.needsYellowHighlight
+                      ? 'bg-amber-100/80 hover:bg-amber-100 border-r-4 border-r-amber-500'
+                      : sla.isRedAlert
                       ? 'bg-rose-50/90 hover:bg-rose-100/80 border-r-4 border-r-rose-600'
                       : app.isUrgent
                       ? 'bg-amber-50/20 hover:bg-slate-50/80'
@@ -1628,7 +1772,12 @@ export const Applications: React.FC = () => {
                   </td>
                   <td className="px-5 py-3.5">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <p className={`font-bold ${sla.isRedAlert ? 'text-rose-800' : 'text-slate-900'}`}>{app.clientName}</p>
+                      <p className={`font-bold ${inc.needsYellowHighlight ? 'text-amber-950' : sla.isRedAlert ? 'text-rose-800' : 'text-slate-900'}`}>{app.clientName}</p>
+                      {inc.isUnknownCompany && (
+                        <span className="bg-amber-200 text-amber-950 border border-amber-400 text-[10px] font-black px-2 py-0.5 rounded flex items-center gap-1" title="الشركة أو الجهة الممولة غير معروفة وتحتاج استكمال سريع">
+                          ⚠️ جهة غير معروفة
+                        </span>
+                      )}
                       {sla.isOver5BusinessDays && (
                         <span className="bg-rose-600 text-white text-[10px] font-bold px-2 py-0.5 rounded flex items-center gap-1 shadow-xs" title="تجاوز 5 أيام عمل بدون قبول أو رفض (باستثناء الجمعة والسبت)">
                           ⏰ متأخر ({sla.businessDaysSinceSubmitted} يوم عمل)
@@ -1781,6 +1930,23 @@ export const Applications: React.FC = () => {
                         <Edit className="h-3.5 w-3.5" />
                       </button>
                     )}
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openQuickComplete(app);
+                      }}
+                      className={`font-bold text-xs rounded-lg px-2.5 py-1.5 transition-all border cursor-pointer flex items-center gap-1 ${
+                        inc.needsYellowHighlight || inc.isMissingProgram || inc.isMissingDetails
+                          ? 'bg-amber-500 hover:bg-amber-600 text-white border-amber-600 shadow-xs'
+                          : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'
+                      }`}
+                      title="تحديث سريع للشركة ونوع البرنامج والبيانات المتبقية"
+                    >
+                      <Zap className="h-3.5 w-3.5" />
+                      <span>استكمال سريع</span>
+                    </button>
 
                     <button 
                       onClick={() => { setSelectedApp(app); setIsEditing(false); setNextStatus(''); setIsRejecting(false); }}
@@ -3151,6 +3317,172 @@ export const Applications: React.FC = () => {
         isOpen={showInboxModal}
         onClose={() => setShowInboxModal(false)}
       />
+
+      {/* Quick Complete Modal (تحديث سريع للشركة ونوع البرنامج والبيانات المتبقية) */}
+      {quickCompleteApp && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-in fade-in" dir="rtl">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-xl overflow-hidden border border-amber-200">
+            <div className="p-5 bg-gradient-to-r from-amber-500 to-orange-500 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <span className="p-2 bg-white/20 rounded-xl">
+                  <Zap className="h-5 w-5 text-white" />
+                </span>
+                <div>
+                  <h3 className="text-base font-black">استكمال وتحديث سريع للبيانات</h3>
+                  <p className="text-xs text-amber-50">{quickCompleteApp.clientName}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuickCompleteApp(null)}
+                className="p-1.5 hover:bg-white/20 rounded-full transition-colors cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveQuickComplete} className="p-5 space-y-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">الشركة / الجهة الممولة *</label>
+                  <select
+                    value={qcCompanyId}
+                    onChange={(e) => {
+                      const cid = e.target.value;
+                      setQcCompanyId(cid);
+                      const progs = (financingPrograms || []).filter(p => p.companyId === cid && p.active !== false);
+                      setQcProgramId(progs[0]?.id || '');
+                    }}
+                    className={`w-full border rounded-xl px-3 py-2.5 font-bold outline-none focus:ring-2 focus:ring-amber-500 ${
+                      !qcCompanyId ? 'bg-amber-50 border-amber-400 text-amber-950' : 'bg-slate-50 border-slate-300 text-slate-900'
+                    }`}
+                  >
+                    <option value="">-- اختر الشركة / الجهة --</option>
+                    {companies.map(c => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">نوع البرنامج التمويلي</label>
+                  <select
+                    value={qcProgramId}
+                    onChange={(e) => setQcProgramId(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 font-bold text-slate-900 outline-none focus:ring-2 focus:ring-amber-500"
+                  >
+                    <option value="">-- اختر البرنامج --</option>
+                    {(financingPrograms || [])
+                      .filter(p => (!qcCompanyId || p.companyId === qcCompanyId) && p.active !== false)
+                      .map(p => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} ({p.interestRate || 0}% فائدة)
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">المرحلة الحالية</label>
+                  <select
+                    value={qcStatus}
+                    onChange={(e) => setQcStatus(e.target.value as ApplicationStatus)}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 font-bold text-slate-900 outline-none focus:ring-2 focus:ring-amber-500"
+                  >
+                    {Object.values(ApplicationStatus).map(st => (
+                      <option key={st} value={st}>{STATUS_ARABIC[st] || st}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">اسم المندوب</label>
+                  <input
+                    type="text"
+                    value={qcSalesmanName}
+                    onChange={(e) => setQcSalesmanName(e.target.value)}
+                    placeholder="اسم المندوب المسؤول..."
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 font-medium text-slate-900 outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">الرقم القومي</label>
+                  <input
+                    type="text"
+                    value={qcNationalId}
+                    onChange={(e) => setQcNationalId(e.target.value)}
+                    placeholder="14 رقم..."
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 font-mono text-slate-900 outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">رقم الهاتف</label>
+                  <input
+                    type="text"
+                    value={qcPhone}
+                    onChange={(e) => setQcPhone(e.target.value)}
+                    placeholder="01..."
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 font-mono text-slate-900 outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">المحافظة</label>
+                  <input
+                    type="text"
+                    value={qcGovernorate}
+                    onChange={(e) => setQcGovernorate(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">المبلغ المطلوب (ج.م)</label>
+                  <input
+                    type="number"
+                    value={qcRequestedAmount || ''}
+                    onChange={(e) => setQcRequestedAmount(Number(e.target.value))}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 font-mono font-bold text-slate-900 outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-emerald-700 mb-1">المبلغ المعتمد (ج.م)</label>
+                  <input
+                    type="number"
+                    value={qcApprovedAmount || ''}
+                    onChange={(e) => setQcApprovedAmount(Number(e.target.value))}
+                    className="w-full bg-emerald-50/50 border border-emerald-300 rounded-xl px-3 py-2 font-mono font-bold text-emerald-900 outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setQuickCompleteApp(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 font-bold hover:bg-slate-50 cursor-pointer"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingQc}
+                  className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-black shadow-sm flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  <Check className="h-4 w-4" />
+                  <span>{isSavingQc ? 'جاري الحفظ...' : 'حفظ التحديثات السريعة'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

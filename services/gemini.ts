@@ -550,3 +550,417 @@ ${application ? `سياق الطلب بالمنصة:
     suggestedActionLabel: 'توثيق رد الشركة في سجل متابعة الطلب'
   };
 }
+
+export interface AiExcelAnalyzedRow {
+  rowIndex: number;
+  appId?: string;
+  clientName: string;
+  clientNationalId: string;
+  phoneNumber: string;
+  whatsappNumber: string;
+  governorate: string;
+  profession: string;
+  requestedAmount: number;
+  approvedAmount: number;
+  durationMonths: number;
+  companyId: string;
+  companyName: string;
+  isUnknownCompany: boolean;
+  programId: string;
+  programName: string;
+  status: ApplicationStatus;
+  submittedAt: string;
+  lastStageDate: string;
+  salesmanName: string;
+  rejectionReason: string;
+  description: string;
+  aiProcessed: boolean;
+}
+
+export interface AnalyzeExcelParams {
+  rawRows: Record<string, any>[];
+  companies: { id: string; name: string; code?: string }[];
+  programs: { id: string; name: string; companyId: string; code?: string }[];
+  defaultSubmittedAt: string;
+  defaultLastStageDate: string;
+}
+
+const normalizeArabicText = (s: string) =>
+  s.trim().toLowerCase()
+    .replace(/[أإآا]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/\s+/g, ' ');
+
+const parseHeuristicDate = (val: any, fallbackStr: string): string => {
+  if (!val) return fallbackStr;
+  if (typeof val === 'number' && val > 20000 && val < 60000) {
+    try {
+      const dateObj = new Date((val - 25569) * 86400 * 1000);
+      if (!isNaN(dateObj.getTime())) return dateObj.toISOString().split('T')[0];
+    } catch {}
+  }
+  const str = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+  if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(str)) {
+    const [d, m, y] = str.split('/');
+    return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  }
+  const parsed = new Date(str);
+  if (!isNaN(parsed.getTime())) return parsed.toISOString().split('T')[0];
+  return fallbackStr;
+};
+
+const parseHeuristicAmount = (val: any): number => {
+  if (val === undefined || val === null || val === '') return 0;
+  if (typeof val === 'number') {
+    if (isNaN(val)) return 0;
+    return val > 0 && val <= 500 ? Math.round(val * 1000) : Math.round(val);
+  }
+  let str = String(val).trim();
+  if (!str) return 0;
+  ['٠','١','٢','٣','٤','٥','٦','٧','٨','٩'].forEach((d, i) => {
+    str = str.replace(new RegExp(d, 'g'), String(i));
+  });
+  const isK = str.toLowerCase().includes('k') || str.includes('ألف') || str.includes('الف');
+  str = str.replace(/[^\d.,]/g, '').replace(/,/g, '');
+  let num = parseFloat(str) || 0;
+  if (isK) num *= 1000;
+  if (num > 0 && num <= 500) num *= 1000;
+  return Math.round(num);
+};
+
+const parseHeuristicStatus = (val: any): ApplicationStatus => {
+  if (!val) return ApplicationStatus.CLIENT_CONTACTED_EXPLAINED;
+  const clean = normalizeArabicText(String(val));
+  if (clean.includes('تواصل') || clean.includes('شرح البرنامج')) return ApplicationStatus.CLIENT_CONTACTED_EXPLAINED;
+  if (clean.includes('متابع')) return ApplicationStatus.COMPANY_FOLLOW_UP;
+  if (clean.includes('صرف') || clean.includes('تحويل') || clean.includes('transferred')) return ApplicationStatus.AMOUNT_TRANSFERRED;
+  if (clean.includes('موافق') || clean.includes('معتمد') || clean.includes('approved') || clean.includes('قبول')) return ApplicationStatus.APPROVED;
+  if (clean.includes('رفض') || clean.includes('مرفوض') || clean.includes('rejected')) return ApplicationStatus.REJECTED;
+  if (clean.includes('الغاء') || clean.includes('cancelled')) return ApplicationStatus.CANCELLED_BY_CLIENT;
+  if (clean.includes('عقد') || clean.includes('توقيع') || clean.includes('contract')) return ApplicationStatus.CONTRACT_SIGNING;
+  if (clean.includes('ميداني') || clean.includes('استعلام') || clean.includes('field') || clean.includes('investigation')) return ApplicationStatus.FIELD_INVESTIGATION;
+  if (clean.includes('سكور') || clean.includes('iscore') || clean.includes('i-score')) return ApplicationStatus.ISCORE_CHECK;
+  if (clean.includes('اضافيه') || clean.includes('additional')) return ApplicationStatus.ADDITIONAL_PAPERS;
+  if (clean.includes('اوراق') || clean.includes('مراجع') || clean.includes('paper')) return ApplicationStatus.PAPER_REVIEW;
+  if (clean.includes('مستلم') || clean.includes('received')) return ApplicationStatus.RECEIVED;
+  if (clean.includes('ادمن') || clean.includes('admin')) return ApplicationStatus.PENDING_ADMIN;
+  return ApplicationStatus.CLIENT_CONTACTED_EXPLAINED;
+};
+
+function heuristicAnalyzeRow(
+  row: Record<string, any>,
+  rowIndex: number,
+  params: AnalyzeExcelParams
+): AiExcelAnalyzedRow {
+  const normalized: Record<string, any> = {};
+  Object.keys(row).forEach(k => {
+    const cleanKey = k.trim().toLowerCase()
+      .replace(/[\s\-_()]/g, '')
+      .replace(/أ|إ|آ/g, 'ا')
+      .replace(/ة/g, 'ه');
+    normalized[cleanKey] = row[k];
+  });
+
+  const appId = String(
+    normalized['رقمالطلبid'] || normalized['رقمالطلب'] || normalized['كودالطلب'] ||
+    normalized['رقمالحاله'] || normalized['id'] || normalized['appid'] ||
+    normalized['applicationid'] || ''
+  ).trim() || undefined;
+
+  const clientName = String(
+    normalized['اسمالعميل'] || normalized['العميل'] || normalized['الاسم'] ||
+    normalized['clientname'] || normalized['name'] || ''
+  ).trim();
+
+  const rawNid = String(
+    normalized['الرقمالقومي'] || normalized['القومي'] || normalized['بطاقه'] ||
+    normalized['nationalid'] || normalized['nid'] || ''
+  ).replace(/\D/g, '');
+  const clientNationalId = rawNid.length === 14 ? rawNid : '';
+
+  const phoneNumber = String(
+    normalized['رقمموبايل'] || normalized['الهاتف'] || normalized['الموبايل'] ||
+    normalized['تليفون'] || normalized['رقمالهاتف'] || normalized['phone'] || normalized['mobile'] || ''
+  ).trim();
+
+  const whatsappNumber = String(
+    normalized['الواتساب'] || normalized['واتساب'] || normalized['رقمواتساب'] ||
+    normalized['whatsapp'] || phoneNumber
+  ).trim();
+
+  const governorate = String(
+    normalized['المحافظه'] || normalized['محافظه'] || normalized['governorate'] || 'القاهرة'
+  ).trim() || 'القاهرة';
+
+  const profession = String(
+    normalized['المهنه'] || normalized['المهنهالنشاط'] || normalized['الوظيفه'] ||
+    normalized['النشاط'] || normalized['profession'] || 'تاجر'
+  ).trim() || 'تاجر';
+
+  const description = String(
+    normalized['ملاحظات'] || normalized['وصف'] || normalized['ملاحظاتوتفاصيل'] ||
+    normalized['notes'] || normalized['description'] || ''
+  ).trim();
+
+  const rejectionReason = String(
+    normalized['سببالرفض'] || normalized['سببالرفضانوجد'] || normalized['rejectionreason'] || ''
+  ).trim();
+
+  const salesmanName = String(
+    normalized['اسمالمندوب'] || normalized['المندوب'] || normalized['المبيعات'] ||
+    normalized['salesman'] || normalized['salesmanname'] || ''
+  ).trim();
+
+  const statusRaw = String(
+    normalized['حالهالطلب'] || normalized['الحاله'] || normalized['المرحله'] ||
+    normalized['status'] || normalized['stage'] || ''
+  ).trim();
+  const status = parseHeuristicStatus(statusRaw || description);
+
+  const requestedAmount = parseHeuristicAmount(
+    normalized['المبلغالمطلوبجنيه'] || normalized['المبلغالمطلوب'] || normalized['مبلغالطلب'] ||
+    normalized['المطلوب'] || normalized['requestedamount'] || normalized['amount'] || 0
+  );
+
+  const isApproved = status === ApplicationStatus.APPROVED ||
+                     status === ApplicationStatus.CONTRACT_SIGNING ||
+                     status === ApplicationStatus.AMOUNT_TRANSFERRED;
+
+  const rawAppAmt = normalized['المبلغالمعتمدجنيه'] || normalized['المبلغالمعتمد'] ||
+                    normalized['المعتمد'] || normalized['approvedamount'];
+  const approvedAmount = rawAppAmt !== undefined && rawAppAmt !== ''
+    ? parseHeuristicAmount(rawAppAmt)
+    : (isApproved ? requestedAmount : 0);
+
+  let durationMonths = parseInt(String(
+    normalized['مدهالتقسيطشهور'] || normalized['المده'] || normalized['مدهالتقسيط'] ||
+    normalized['الشهور'] || normalized['duration'] || normalized['months'] || ''
+  ), 10);
+  if (!durationMonths || isNaN(durationMonths)) durationMonths = 12;
+
+  // Match company strictly (DO NOT force-default if unknown!)
+  const companyRaw = String(
+    normalized['شركهالتمويل'] || normalized['الشركه'] || normalized['الجهه'] ||
+    normalized['البنك'] || normalized['company'] || normalized['bank'] || ''
+  ).trim();
+  let matchedComp: { id: string; name: string } | undefined;
+  if (companyRaw) {
+    const cleanComp = normalizeArabicText(companyRaw);
+    matchedComp = params.companies.find(c => {
+      const cn = normalizeArabicText(c.name);
+      const cc = normalizeArabicText(c.code || '');
+      return cn.includes(cleanComp) || cleanComp.includes(cn) || (cc && cc === cleanComp);
+    });
+  }
+
+  const isUnknownCompany = !matchedComp;
+  const companyId = matchedComp?.id || '';
+  const companyName = matchedComp?.name || (companyRaw ? `${companyRaw} (غير مسجلة)` : 'جهة غير معروفة');
+
+  // Match program if company is known
+  const programRaw = String(
+    normalized['البرنامجالتمويلي'] || normalized['البرنامج'] || normalized['نوعالبرنامج'] ||
+    normalized['program'] || ''
+  ).trim();
+  let programId = '';
+  let programName = programRaw || '';
+  if (matchedComp) {
+    const compProgs = params.programs.filter(p => p.companyId === matchedComp!.id);
+    if (programRaw) {
+      const cleanProg = normalizeArabicText(programRaw);
+      const foundProg = compProgs.find(p =>
+        normalizeArabicText(p.name).includes(cleanProg) ||
+        cleanProg.includes(normalizeArabicText(p.name))
+      );
+      if (foundProg) {
+        programId = foundProg.id;
+        programName = foundProg.name;
+      }
+    }
+    if (!programId && compProgs.length > 0 && !programRaw) {
+      programId = compProgs[0].id;
+      programName = compProgs[0].name;
+    }
+  }
+
+  const submittedAt = parseHeuristicDate(
+    normalized['تاريخالتقديم'] || normalized['تاريخالدخول'] || normalized['تاريخالطلب'] ||
+    normalized['submittedat'] || normalized['date'],
+    params.defaultSubmittedAt
+  );
+  const lastStageDate = parseHeuristicDate(
+    normalized['تاريخاخرمرحله'] || normalized['تاريخالتحديث'] || normalized['laststagedate'] ||
+    normalized['updatedat'],
+    params.defaultLastStageDate
+  );
+
+  return {
+    rowIndex,
+    appId,
+    clientName,
+    clientNationalId,
+    phoneNumber,
+    whatsappNumber: whatsappNumber || phoneNumber,
+    governorate,
+    profession,
+    requestedAmount,
+    approvedAmount,
+    durationMonths,
+    companyId,
+    companyName,
+    isUnknownCompany,
+    programId,
+    programName,
+    status,
+    submittedAt,
+    lastStageDate,
+    salesmanName,
+    rejectionReason,
+    description: description || 'حالة تم تحليلها واستيرادها عبر شيت الإكسيل',
+    aiProcessed: true
+  };
+}
+
+/**
+ * Uses Gemini AI (with smart heuristic fallback) to pre-process and normalize
+ * daily Excel sheets of financing cases before updating or inserting them.
+ */
+export async function analyzeExcelApplicationsWithAi(
+  params: AnalyzeExcelParams
+): Promise<{ rows: AiExcelAnalyzedRow[]; usedGemini: boolean }> {
+  const { rawRows, companies, programs, defaultSubmittedAt, defaultLastStageDate } = params;
+  const heuristicResults = rawRows
+    .map((r, idx) => heuristicAnalyzeRow(r, idx, params))
+    .filter(r => r.clientName.trim().length > 0);
+
+  const apiKey = (typeof process !== 'undefined' && process.env?.GEMINI_API_KEY) ||
+                 (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_GEMINI_API_KEY) ||
+                 '';
+
+  if (!apiKey || rawRows.length === 0) {
+    return { rows: heuristicResults, usedGemini: false };
+  }
+
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+    const companiesList = companies.map(c => ({ id: c.id, name: c.name, code: c.code }));
+    const programsList = programs.map(p => ({ id: p.id, name: p.name, companyId: p.companyId }));
+    const allowedStatuses = Object.values(ApplicationStatus);
+
+    const chunkSize = 20;
+    const mergedByIndex = new Map<number, AiExcelAnalyzedRow>();
+    heuristicResults.forEach(r => mergedByIndex.set(r.rowIndex, r));
+
+    for (let i = 0; i < rawRows.length; i += chunkSize) {
+      const chunk = rawRows.slice(i, i + chunkSize).map((r, offset) => ({
+        rowIndex: i + offset,
+        data: r
+      }));
+
+      const prompt = `أنت خبير معالجة البيانات الائتمانية في منظومة كروبسا مصر للتمويل.
+المهمة: حلل صفوف شيت الإكسيل اليومي التالية بدقة، واستخرج بيانات كل عميل وحولها إلى JSON قياسي.
+
+الشركات المعتمدة بالمنظومة:
+${JSON.stringify(companiesList)}
+
+البرامج التمويلية المعتمدة:
+${JSON.stringify(programsList)}
+
+المراحل المعتمدة (status) التي يجب الاختيار منها فقط:
+${JSON.stringify(allowedStatuses)}
+(ملاحظة: CLIENT_CONTACTED_EXPLAINED تعني تم التواصل مع العميل وشرح البرنامج التمويلي، COMPANY_FOLLOW_UP تعني متابعة مع العميل من الشركة).
+
+صفوف الإكسيل الخام:
+${JSON.stringify(chunk)}
+
+قواعد صارمة:
+1. إذا لم تكن جهة التمويل/الشركة مذكورة أو لم تطابق أياً من الشركات المعتمدة، اجعل "companyId": "" و "isUnknownCompany": true. لا تختر شركة افتراضية أبداً!
+2. استخرج الرقم القومي (14 رقماً إن وجد) ورقم الهاتف والمبلغ المطلوب والمعتمد والتواريخ بصيغة YYYY-MM-DD (الافتراضي لتاريخ الدخول: ${defaultSubmittedAt} ولآخر مرحلة: ${defaultLastStageDate}).
+3. أجب بمصفوفة JSON صالحة فقط بدون أي نص إضافي أو Markdown:
+[
+  {
+    "rowIndex": number,
+    "appId": string | null,
+    "clientName": string,
+    "clientNationalId": string,
+    "phoneNumber": string,
+    "governorate": string,
+    "profession": string,
+    "requestedAmount": number,
+    "approvedAmount": number,
+    "durationMonths": number,
+    "companyId": string,
+    "companyName": string,
+    "isUnknownCompany": boolean,
+    "programId": string,
+    "programName": string,
+    "status": string,
+    "submittedAt": string,
+    "lastStageDate": string,
+    "salesmanName": string,
+    "rejectionReason": string,
+    "description": string
+  }
+]`;
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-2.5-flash',
+        contents: prompt
+      });
+
+      const rawText = response.text || '';
+      const cleanJson = rawText.replace(/```json/gi, '').replace(/```/g, '').trim();
+      const parsedArray = JSON.parse(cleanJson);
+
+      if (Array.isArray(parsedArray)) {
+        parsedArray.forEach((aiRow: any) => {
+          const base = mergedByIndex.get(Number(aiRow.rowIndex));
+          if (!base) return;
+          const validComp = aiRow.companyId ? companies.find(c => c.id === aiRow.companyId) : undefined;
+          const validStatus = allowedStatuses.includes(aiRow.status) ? aiRow.status : base.status;
+          const validProg = (validComp && aiRow.programId)
+            ? programs.find(p => p.id === aiRow.programId && p.companyId === validComp.id)
+            : undefined;
+
+          mergedByIndex.set(base.rowIndex, {
+            ...base,
+            appId: aiRow.appId || base.appId,
+            clientName: String(aiRow.clientName || base.clientName).trim(),
+            clientNationalId: String(aiRow.clientNationalId || base.clientNationalId).replace(/\D/g, '').length === 14
+              ? String(aiRow.clientNationalId || base.clientNationalId).replace(/\D/g, '')
+              : base.clientNationalId,
+            phoneNumber: String(aiRow.phoneNumber || base.phoneNumber).trim(),
+            whatsappNumber: String(aiRow.phoneNumber || base.whatsappNumber).trim(),
+            governorate: String(aiRow.governorate || base.governorate).trim(),
+            profession: String(aiRow.profession || base.profession).trim(),
+            requestedAmount: Number(aiRow.requestedAmount) || base.requestedAmount,
+            approvedAmount: Number(aiRow.approvedAmount) ?? base.approvedAmount,
+            durationMonths: Number(aiRow.durationMonths) || base.durationMonths,
+            companyId: validComp ? validComp.id : '',
+            companyName: validComp ? validComp.name : (aiRow.companyName || base.companyName),
+            isUnknownCompany: !validComp,
+            programId: validProg ? validProg.id : base.programId,
+            programName: validProg ? validProg.name : (aiRow.programName || base.programName),
+            status: validStatus,
+            submittedAt: aiRow.submittedAt || base.submittedAt,
+            lastStageDate: aiRow.lastStageDate || base.lastStageDate,
+            salesmanName: String(aiRow.salesmanName || base.salesmanName).trim(),
+            rejectionReason: String(aiRow.rejectionReason || base.rejectionReason).trim(),
+            description: String(aiRow.description || base.description).trim(),
+            aiProcessed: true
+          });
+        });
+      }
+    }
+
+    return {
+      rows: Array.from(mergedByIndex.values()).filter(r => r.clientName.trim().length > 0),
+      usedGemini: true
+    };
+  } catch (err) {
+    console.warn('Gemini Excel AI analysis fallback to heuristic:', err);
+    return { rows: heuristicResults, usedGemini: false };
+  }
+}

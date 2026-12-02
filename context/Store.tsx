@@ -7327,9 +7327,16 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       };
       newClientsToAdd.push(clientObj);
 
-      // Check if this application already exists in the system (Roundtrip Excel update)
+      // Check if this application already exists in the system (by ID, National ID, Phone, or Name)
       const targetAppId = aData.id?.trim();
-      const existingApp = targetAppId ? currentApps.find(a => a.id === targetAppId) : undefined;
+      const normName = (s?: string) => (s || '').trim().toLowerCase().replace(/[أإآا]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ');
+      const normPh = (p?: string) => (p || '').replace(/\D/g, '').replace(/^20/, '').replace(/^0+/, '');
+      const rowPhoneNorm = normPh(aData.phoneNumber);
+      const existingApp =
+        (targetAppId ? currentApps.find(a => a.id === targetAppId) : undefined) ||
+        (!isMissingNid ? currentApps.find(a => a.clientNationalId === finalNationalId) : undefined) ||
+        (rowPhoneNorm.length >= 9 ? currentApps.find(a => normPh(a.phoneNumber || a.clientPhone) === rowPhoneNorm) : undefined) ||
+        currentApps.find(a => normName(a.clientName) === normName(aData.clientName));
 
       if (existingApp) {
         // === UPDATE EXISTING APPLICATION ===
@@ -7341,12 +7348,14 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         const appAmount = aData.approvedAmount !== undefined && !isNaN(Number(aData.approvedAmount)) ? Number(aData.approvedAmount) : existingApp.approvedAmount;
         const durMonths = aData.durationMonths !== undefined && !isNaN(Number(aData.durationMonths)) ? Number(aData.durationMonths) : existingApp.durationMonths;
 
-        const targetComp = aData.companyId 
+        const hasExplicitComp = Boolean(aData.companyId && companies.some(c => c.id === aData.companyId));
+        const targetComp = hasExplicitComp
           ? companies.find(c => c.id === aData.companyId)
           : (aData.assignedCompanyIds?.[0] ? companies.find(c => c.id === aData.assignedCompanyIds![0]) : undefined);
 
-        const compId = aData.companyId || targetComp?.id || aData.assignedCompanyIds?.[0] || existingApp.companyId || 'comp_01';
-        const compName = aData.companyName || targetComp?.name || existingApp.companyName || 'شركة تقسيط';
+        const isUnknownComp = Boolean(aData.isUnknownCompany) || (!targetComp && !existingApp.companyId);
+        const compId = targetComp?.id || existingApp.companyId || '';
+        const compName = targetComp?.name || existingApp.companyName || aData.companyName || 'جهة غير معروفة';
 
         const historyItem: ApplicationHistoryItem = {
           action: (statusChanged ? appStatus : 'UPDATED') as any,
@@ -7376,7 +7385,8 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
           status: appStatus,
           companyId: compId,
           companyName: compName,
-          assignedCompanyIds: (aData.assignedCompanyIds && aData.assignedCompanyIds.length > 0) ? aData.assignedCompanyIds : (existingApp.assignedCompanyIds || [compId]),
+          isUnknownCompany: isUnknownComp,
+          assignedCompanyIds: compId ? ((aData.assignedCompanyIds && aData.assignedCompanyIds.length > 0) ? aData.assignedCompanyIds : (existingApp.assignedCompanyIds?.length ? existingApp.assignedCompanyIds : [compId])) : [],
           selectedProgramId: aData.selectedProgramId || existingApp.selectedProgramId,
           selectedProgramName: aData.selectedProgramName || existingApp.selectedProgramName,
           programInterestRate: aData.programInterestRate !== undefined ? aData.programInterestRate : existingApp.programInterestRate,
@@ -7397,14 +7407,15 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         const appId = targetAppId || `app_imp_${Date.now()}_${i}`;
         const submittedDate = aData.submittedAt || nowStr;
         const lastStageDate = aData.lastStageDate || aData.reviewedAt || submittedDate;
-        const appStatus = aData.status || ApplicationStatus.SUBMITTED;
+        const appStatus = aData.status || ApplicationStatus.CLIENT_CONTACTED_EXPLAINED;
 
-        const targetComp = aData.companyId 
+        const targetComp = aData.companyId
           ? companies.find(c => c.id === aData.companyId)
-          : (aData.assignedCompanyIds?.[0] ? companies.find(c => c.id === aData.assignedCompanyIds![0]) : companies[0]);
+          : (aData.assignedCompanyIds?.[0] ? companies.find(c => c.id === aData.assignedCompanyIds![0]) : undefined);
 
-        const compId = aData.companyId || targetComp?.id || aData.assignedCompanyIds?.[0] || 'comp_01';
-        const compName = aData.companyName || targetComp?.name || 'شركة تقسيط';
+        const isUnknownComp = Boolean(aData.isUnknownCompany) || !targetComp;
+        const compId = targetComp?.id || '';
+        const compName = targetComp?.name || aData.companyName || 'جهة غير معروفة';
 
         const newApp: Application = {
           id: appId,
@@ -7423,12 +7434,13 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
           status: appStatus,
           companyId: compId,
           companyName: compName,
+          isUnknownCompany: isUnknownComp,
           submittedBy: currentUser.id,
           submittedByName: currentUser.name,
           submittedAt: submittedDate,
           reviewedAt: lastStageDate,
           lastStageDate: lastStageDate,
-          assignedCompanyIds: (aData.assignedCompanyIds && aData.assignedCompanyIds.length > 0) ? aData.assignedCompanyIds : [compId],
+          assignedCompanyIds: compId ? ((aData.assignedCompanyIds && aData.assignedCompanyIds.length > 0) ? aData.assignedCompanyIds : [compId]) : [],
           selectedProgramId: aData.selectedProgramId,
           selectedProgramName: aData.selectedProgramName,
           programInterestRate: aData.programInterestRate,
