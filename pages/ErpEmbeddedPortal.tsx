@@ -261,8 +261,17 @@ export const ErpEmbeddedPortal: React.FC = () => {
     if (isAdminInErp) return applications;
     const norm = (s?: string) => (s || '').trim().toLowerCase();
     const myName = norm(repName);
+    const erpPrefixedId = repId ? (repId.startsWith('erp_') ? repId : `erp_${repId}`) : '';
+    const rawId = repId ? (repId.startsWith('erp_') ? repId.slice(4) : repId) : '';
     return applications.filter(app => {
-      if (repId && (app.salesmanId === repId || app.submittedBy === repId)) return true;
+      if (repId && (
+        app.salesmanId === repId ||
+        app.salesmanId === erpPrefixedId ||
+        app.salesmanId === rawId ||
+        app.submittedBy === repId ||
+        app.submittedBy === erpPrefixedId ||
+        app.submittedBy === rawId
+      )) return true;
       if (myName && myName !== 'موظف مبيعات') {
         if (norm(app.salesmanName) === myName || norm(app.submittedByName) === myName) return true;
       }
@@ -379,7 +388,7 @@ export const ErpEmbeddedPortal: React.FC = () => {
         requestedAmount: Number(requestedAmount) || 50000,
         durationMonths: Number(durationMonths) || 12,
         status: firstStage,
-        salesmanId: repId,
+        salesmanId: repId && !repId.startsWith('erp_') ? `erp_${repId}` : (repId || 'erp_rep'),
         salesmanName: repName,
         submittedBy: repId,
         submittedByName: repName,

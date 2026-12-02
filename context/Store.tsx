@@ -660,6 +660,38 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       }
       return merged;
     });
+    // Also ensure each synced ERP employee has a SALESMAN user account in our portal
+    setUsers(prev => {
+      const existingNames = new Set(prev.map(u => (u.name || '').trim().toLowerCase()));
+      const newUsers: User[] = [];
+      cleanNames.forEach((name, idx) => {
+        if (!existingNames.has(name.toLowerCase())) {
+          existingNames.add(name.toLowerCase());
+          const slug = name.toLowerCase().replace(/[^a-z0-9]/g, '') || `rep${Date.now()}${idx}`;
+          newUsers.push({
+            id: `erp_auto_${slug}_${idx}`,
+            name,
+            email: `${slug}@erp.cropsa.com`,
+            role: Role.SALESMAN,
+            active: true,
+            createdAt: new Date().toISOString()
+          } as User);
+        }
+      });
+      if (newUsers.length === 0) return prev;
+      const updated = [...prev, ...newUsers];
+      try {
+        localStorage.setItem('cropsa_users', JSON.stringify(updated));
+      } catch {}
+      if (supabase) {
+        supabase.from('system_settings').upsert({
+          id: 'users_data',
+          data: updated,
+          updated_at: new Date().toISOString()
+        }).catch(() => {});
+      }
+      return updated;
+    });
   };
   const [financingPrograms, setFinancingPrograms] = useState<FinancingProgram[]>(() => {
     try {
