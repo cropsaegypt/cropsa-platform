@@ -614,7 +614,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     { id: 'stg_13', key: ApplicationStatus.ARCHIVED, label: 'أرشيف (قاعدة العملاء الذكية)', color: 'slate', order: 13, isFinal: true }
   ];
 
-  const withReceivedStage = (list: WorkflowStageConfig[]): WorkflowStageConfig[] => {
+  const withNewRequestStage = (l: WorkflowStageConfig[]): WorkflowStageConfig[] => l.some(s => s.key === ApplicationStatus.NEW_REQUEST) ? l : [{ id: 'stg_new_request', key: ApplicationStatus.NEW_REQUEST, label: 'طلبات جديدة', color: 'amber' as const, order: 0 }, ...l].map((s, idx) => ({ ...s, order: idx + 1 })); const withReceivedStage = (list0: WorkflowStageConfig[]): WorkflowStageConfig[] => { const list = withNewRequestStage(list0);
     if (list.some(s => s.key === ApplicationStatus.RECEIVED)) return list;
     const i = list.findIndex(s => s.key === ApplicationStatus.COMPANY_FOLLOW_UP);
     const copy = [...list];
@@ -630,7 +630,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         if (Array.isArray(parsed) && parsed.length > 0) return withReceivedStage(parsed);
       }
     } catch {}
-    return DEFAULT_WORKFLOW_STAGE_CONFIGS;
+    return withReceivedStage(DEFAULT_WORKFLOW_STAGE_CONFIGS);
   });
 
   const saveWorkflowStages = async (stages: WorkflowStageConfig[]) => {

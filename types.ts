@@ -23,7 +23,7 @@ export enum InstallmentCompanyStaffRole {
 }
 
 export enum ApplicationStatus {
-  NEW_CLIENT = 'NEW_CLIENT', // عميل جديد
+  NEW_REQUEST = 'NEW_REQUEST', NEW_CLIENT = 'NEW_CLIENT', // عميل جديد
   CLIENT_CONTACTED_EXPLAINED = 'CLIENT_CONTACTED_EXPLAINED', // تم التواصل مع العميل وشرح البرنامج التمويلي
   COMPANY_FOLLOW_UP = 'COMPANY_FOLLOW_UP', // متابعة مع العميل من الشركة
   PENDING_ADMIN = 'PENDING_ADMIN', // بانتظار توجيه الأدمن
@@ -43,7 +43,7 @@ export enum ApplicationStatus {
 }
 
 export const STATUS_ARABIC: Record<string, string> = {
-  [ApplicationStatus.NEW_CLIENT]: 'عميل جديد',
+  [ApplicationStatus.NEW_REQUEST]: 'طلبات جديدة', [ApplicationStatus.NEW_CLIENT]: 'عميل جديد',
   [ApplicationStatus.CLIENT_CONTACTED_EXPLAINED]: 'تم التواصل مع العميل وشرح البرنامج التمويلي',
   [ApplicationStatus.COMPANY_FOLLOW_UP]: 'متابعة مع العميل من الشركة',
   [ApplicationStatus.PENDING_ADMIN]: 'بانتظار الأدمن',
@@ -63,7 +63,7 @@ export const STATUS_ARABIC: Record<string, string> = {
 };
 
 export const STATUS_ENGLISH: Record<string, string> = {
-  [ApplicationStatus.NEW_CLIENT]: 'New Client',
+  [ApplicationStatus.NEW_REQUEST]: 'New Requests', [ApplicationStatus.NEW_CLIENT]: 'New Client',
   [ApplicationStatus.CLIENT_CONTACTED_EXPLAINED]: 'Client Contacted & Program Explained',
   [ApplicationStatus.COMPANY_FOLLOW_UP]: 'Company Client Follow-Up',
   [ApplicationStatus.PENDING_ADMIN]: 'Pending Admin',
