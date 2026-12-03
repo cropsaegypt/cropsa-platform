@@ -336,15 +336,18 @@ export const ApplicationForm: React.FC<ApplicationFormProps> = ({ initialData, o
             setIsUrgent(true);
           }
           if (initialData.documents && initialData.documents.length > 0) {
-            setAttachedDocs(initialData.documents.map(d => ({
-              id: d.id,
-              name: d.name,
-              type: d.type,
-              fileName: d.fileName || d.name,
-              fileSize: d.fileSize || (d as any).size || '1.2 MB',
-              fileUrl: d.fileUrl || (d as any).url || '',
-              uploadedAt: d.uploadedAt || new Date().toISOString()
-            })));
+            setAttachedDocs(initialData.documents.map(d => {
+              const docTitle = d.name || (d as any).title || d.fileName || 'مستند مرفق';
+              return {
+                id: d.id,
+                name: docTitle,
+                type: d.type || (d as any).fileType || 'OTHER',
+                fileName: d.fileName || docTitle,
+                fileSize: d.fileSize || (d as any).size || 'مرفق',
+                fileUrl: d.fileUrl || (d as any).url || (d as any).dataUrl || '',
+                uploadedAt: d.uploadedAt || new Date().toISOString()
+              };
+            }));
           }
       }
   }, [initialData]);
@@ -368,11 +371,12 @@ export const ApplicationForm: React.FC<ApplicationFormProps> = ({ initialData, o
 
     // Validate Mandatory Documents configured for the selected program
     const missingMandatoryDocs = programDocsConfig.filter(docConfig => 
-      docConfig.isRequired && !attachedDocs.some(att => 
-        att.name === docConfig.name || 
-        att.name.includes(docConfig.name) || 
-        docConfig.name.includes(att.name)
-      )
+      docConfig.isRequired && !attachedDocs.some(att => {
+        const attName = att.name || '';
+        return attName === docConfig.name || 
+          attName.includes(docConfig.name) || 
+          docConfig.name.includes(attName);
+      })
     );
 
     if (missingMandatoryDocs.length > 0) {
@@ -986,7 +990,10 @@ export const ApplicationForm: React.FC<ApplicationFormProps> = ({ initialData, o
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             {programDocsConfig.map((docItem, idx) => {
               const docTitle = docItem.name;
-              const attachedItem = attachedDocs.find(d => d.name === docTitle || d.name.includes(docTitle) || docTitle.includes(d.name));
+              const attachedItem = attachedDocs.find(d => {
+                const dn = d.name || '';
+                return dn === docTitle || dn.includes(docTitle) || docTitle.includes(dn);
+              });
               const isAttached = !!attachedItem;
               const isImage = attachedItem?.fileUrl.startsWith('data:image') || /\.(jpg|jpeg|png|webp|gif|svg)$/i.test(attachedItem?.fileName || '');
               const isPdf = attachedItem?.fileUrl.startsWith('data:application/pdf') || attachedItem?.fileName?.toLowerCase().endsWith('.pdf');
@@ -1229,11 +1236,11 @@ export const ApplicationForm: React.FC<ApplicationFormProps> = ({ initialData, o
           </div>
 
           {/* Attached items list for custom documents */}
-          {attachedDocs.filter(d => !requiredDocsForSelection.some(req => req === d.name || req.includes(d.name) || d.name.includes(req))).length > 0 && (
+          {attachedDocs.filter(d => !requiredDocsForSelection.some(req => { const dn = d.name || ''; return req === dn || req.includes(dn) || dn.includes(req); })).length > 0 && (
             <div className="space-y-2 pt-2 border-t border-slate-200">
               <p className="text-[11px] font-bold text-slate-500">المستندات الإضافية المرفوعة:</p>
               {attachedDocs
-                .filter(d => !requiredDocsForSelection.some(req => req === d.name || req.includes(d.name) || d.name.includes(req)))
+                .filter(d => !requiredDocsForSelection.some(req => { const dn = d.name || ''; return req === dn || req.includes(dn) || dn.includes(req); }))
                 .map((doc, idx) => {
                   const isImg = doc.fileUrl.startsWith('data:image') || /\.(jpg|jpeg|png|webp|gif|svg)$/i.test(doc.fileName || '');
                   const isPdf = doc.fileUrl.startsWith('data:application/pdf') || doc.fileName?.toLowerCase().endsWith('.pdf');

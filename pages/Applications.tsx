@@ -1528,6 +1528,16 @@ export const Applications: React.FC = () => {
                                   مستعجل
                                 </span>
                               )}
+                              {(app.documents && app.documents.length > 0) || app.documentLink ? (
+                                <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-1">
+                                  <Paperclip className="w-2.5 h-2.5" />
+                                  <span>ورق ({app.documents?.length || 1})</span>
+                                </span>
+                              ) : (
+                                <span className="bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold px-1.5 py-0.5 rounded">
+                                  بدون ورق
+                                </span>
+                              )}
                             </div>
 
                             <div className="flex items-center justify-between text-[11px] text-slate-600 pt-1 border-t border-slate-100">
@@ -1644,6 +1654,16 @@ export const Applications: React.FC = () => {
                       <span className="text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 px-1.5 py-0.5 rounded-lg flex items-center gap-1">
                         <UserCheck className="w-2.5 h-2.5 text-blue-600" />
                         <span>مندوب: {app.salesmanName || getUserName(app.submittedBy)}</span>
+                      </span>
+                    )}
+                    {(app.documents && app.documents.length > 0) || app.documentLink ? (
+                      <span className="text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded-lg flex items-center gap-1">
+                        <Paperclip className="w-2.5 h-2.5" />
+                        <span>فيه ورق ({app.documents?.length || 1})</span>
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 px-1.5 py-0.5 rounded-lg">
+                        ⚠️ بدون ورق
                       </span>
                     )}
                   </div>
@@ -1879,6 +1899,16 @@ export const Applications: React.FC = () => {
                         <span className="text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 px-1.5 py-0.5 rounded-lg flex items-center gap-1">
                           <UserCheck className="w-2.5 h-2.5 text-blue-600" />
                           <span>مندوب: {app.salesmanName || getUserName(app.submittedBy)}</span>
+                        </span>
+                      )}
+                      {(app.documents && app.documents.length > 0) || app.documentLink ? (
+                        <span className="text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded-lg flex items-center gap-1">
+                          <Paperclip className="w-2.5 h-2.5" />
+                          <span>فيه ورق ({app.documents?.length || 1})</span>
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 px-1.5 py-0.5 rounded-lg">
+                          ⚠️ بدون ورق
                         </span>
                       )}
                     </div>
