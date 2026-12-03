@@ -601,6 +601,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     { id: 'stg_1', key: ApplicationStatus.NEW_CLIENT, label: 'عميل جديد', color: 'sky', order: 1 },
     { id: 'stg_2', key: ApplicationStatus.CLIENT_CONTACTED_EXPLAINED, label: 'تم التواصل مع العميل وشرح البرنامج التمويلي', color: 'indigo', order: 2 },
     { id: 'stg_3', key: ApplicationStatus.COMPANY_FOLLOW_UP, label: 'متابعة مع العميل من الشركة', color: 'purple', order: 3 },
+    { id: 'stg_3a', key: ApplicationStatus.RECEIVED, label: 'طلب مستلم', color: 'sky', order: 4 },
     { id: 'stg_4', key: ApplicationStatus.PAPER_REVIEW, label: 'مراجعة الأوراق', color: 'amber', order: 4 },
     { id: 'stg_5', key: ApplicationStatus.ADDITIONAL_PAPERS, label: 'طلب أوراق إضافية', color: 'amber', order: 5 },
     { id: 'stg_6', key: ApplicationStatus.ISCORE_CHECK, label: 'استعلام I-Score', color: 'amber', order: 6 },
