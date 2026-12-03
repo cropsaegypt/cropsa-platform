@@ -1249,25 +1249,41 @@ export const ErpEmbeddedPortal: React.FC = () => {
       )}
 
       {/* Document Preview Modal */}
-      {previewDoc && (
-        <div className="fixed inset-0 z-[60] bg-slate-900/75 flex items-center justify-center p-4" dir="rtl">
-          <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[88vh] flex flex-col overflow-hidden">
-            <div className="p-3.5 border-b border-slate-200 flex items-center justify-between">
-              <h4 className="font-black text-sm text-slate-900">{previewDoc.title || previewDoc.fileName}</h4>
-              <button type="button" onClick={() => setPreviewDoc(null)} className="p-1.5 hover:bg-slate-100 rounded-full cursor-pointer">
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <div className="flex-1 overflow-auto p-4 bg-slate-100 flex items-center justify-center">
-              {(previewDoc.fileType || '').includes('pdf') || previewDoc.dataUrl?.startsWith('data:application/pdf') ? (
-                <iframe src={previewDoc.dataUrl} title={previewDoc.fileName} className="w-full h-[70vh] rounded-xl bg-white" />
-              ) : (
-                <img src={previewDoc.dataUrl} alt={previewDoc.fileName} className="max-w-full max-h-[70vh] rounded-xl shadow-md object-contain" />
-              )}
+      {previewDoc && (() => {
+        const previewSrc = previewDoc.dataUrl || previewDoc.fileUrl || (previewDoc as any).url || '';
+        const isPdfPreview = (previewDoc.fileType || '').includes('pdf') || previewSrc.startsWith('data:application/pdf') || (previewDoc.fileName || '').toLowerCase().endsWith('.pdf');
+        return (
+          <div className="fixed inset-0 z-[60] bg-slate-900/75 flex items-center justify-center p-4" dir="rtl">
+            <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[88vh] flex flex-col overflow-hidden">
+              <div className="p-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
+                <h4 className="font-black text-sm text-slate-900 truncate">{previewDoc.title || previewDoc.fileName}</h4>
+                <div className="flex items-center gap-2 shrink-0">
+                  {previewSrc && (
+                    <a
+                      href={previewSrc}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-xs font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2.5 py-1 rounded-lg hover:bg-sky-100"
+                    >
+                      فتح / تحميل
+                    </a>
+                  )}
+                  <button type="button" onClick={() => setPreviewDoc(null)} className="p-1.5 hover:bg-slate-100 rounded-full cursor-pointer">
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
+              </div>
+              <div className="flex-1 overflow-auto p-4 bg-slate-100 flex items-center justify-center">
+                {isPdfPreview ? (
+                  <iframe src={previewSrc} title={previewDoc.fileName} className="w-full h-[70vh] rounded-xl bg-white" />
+                ) : (
+                  <img src={previewSrc} alt={previewDoc.fileName} className="max-w-full max-h-[70vh] rounded-xl shadow-md object-contain" />
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

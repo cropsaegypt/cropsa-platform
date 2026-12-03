@@ -107,14 +107,23 @@ export async function downloadMergedApplicationPdf(app: Application, stageLabel?
   // 2. Append all uploaded documents (Images & PDFs)
   const docs = app.documents || [];
   for (const doc of docs) {
-    if (!doc.dataUrl) continue;
+    const srcUrl = doc.dataUrl || doc.fileUrl || (doc as any).url;
+    if (!srcUrl) continue;
     try {
       const fType = (doc.fileType || '').toLowerCase();
-      const isPdf = fType.includes('pdf') || doc.dataUrl.startsWith('data:application/pdf');
-      const isPng = fType.includes('png') || doc.dataUrl.startsWith('data:image/png');
-      const isJpg = fType.includes('jpeg') || fType.includes('jpg') || doc.dataUrl.startsWith('data:image/jpeg') || doc.dataUrl.startsWith('data:image/jpg');
+      const fName = (doc.fileName || doc.title || '').toLowerCase();
+      const isPdf = fType.includes('pdf') || srcUrl.startsWith('data:application/pdf') || fName.endsWith('.pdf');
+      const isPng = fType.includes('png') || srcUrl.startsWith('data:image/png') || fName.endsWith('.png');
+      const isJpg = fType.includes('jpeg') || fType.includes('jpg') || srcUrl.startsWith('data:image/jpeg') || srcUrl.startsWith('data:image/jpg') || fName.endsWith('.jpg') || fName.endsWith('.jpeg');
 
-      const bytes = dataUrlToUint8Array(doc.dataUrl);
+      let bytes: Uint8Array;
+      if (srcUrl.startsWith('data:')) {
+        bytes = dataUrlToUint8Array(srcUrl);
+      } else {
+        const resp = await fetch(srcUrl);
+        if (!resp.ok) continue;
+        bytes = new Uint8Array(await resp.arrayBuffer());
+      }
 
       if (isPdf) {
         const srcPdf = await PDFDocument.load(bytes, { ignoreEncryption: true });

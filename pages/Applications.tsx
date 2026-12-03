@@ -2787,7 +2787,7 @@ export const Applications: React.FC = () => {
                    {selectedApp.documents && selectedApp.documents.length > 0 ? (
                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                        {selectedApp.documents.map(doc => {
-                         const targetUrl = doc.fileUrl || doc.url;
+                         const targetUrl = doc.fileUrl || doc.url || doc.dataUrl;
                          const isImg = targetUrl?.startsWith('data:image') || /\.(jpg|jpeg|png|webp|gif|svg)$/i.test(targetUrl || '') || /\.(jpg|jpeg|png|webp|gif|svg)$/i.test(doc.fileName || '');
                          const isPdf = targetUrl?.startsWith('data:application/pdf') || doc.fileName?.toLowerCase().endsWith('.pdf') || doc.type === 'application/pdf';
 
