@@ -593,7 +593,7 @@ export const InstallmentCompanyPortal: React.FC<InstallmentCompanyPortalProps> =
     const q = staffPasswordSearchQuery.toLowerCase().trim();
     return companyBranches.filter(b => 
       b.name.toLowerCase().includes(q) ||
-      b.governorate.toLowerCase().includes(q) ||
+      (b.governorate || '').toLowerCase().includes(q) ||
       b.managerName?.toLowerCase().includes(q) ||
       b.phone?.toLowerCase().includes(q)
     );

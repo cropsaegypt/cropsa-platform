@@ -851,14 +851,18 @@ export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox'
   };
 
   const getIncompleteFlags = (app: Application) => {
-    const hasValidCompany = Boolean(
-      (app.companyId && companies.some(c => c.id === app.companyId)) ||
-      (app.companyName && app.companyName !== 'جهة غير معروفة') ||
-      (app.assignedCompanyIds && app.assignedCompanyIds.some(cid => companies.some(c => c.id === cid)))
-    );
+    const matchedComp =
+      companies.find(c => c.id === app.companyId) ||
+      companies.find(c => app.assignedCompanyIds?.includes(c.id)) ||
+      (app.companyName && app.companyName !== 'جهة غير معروفة' ? companies.find(c => c.name === app.companyName) : undefined);
+    const hasValidCompany = Boolean(matchedComp) || Boolean(app.companyName && app.companyName !== 'جهة غير معروفة');
     const isUnknownCompany = Boolean(app.isUnknownCompany) || !hasValidCompany;
-    const isMissingProgram = !app.selectedProgramId && !app.selectedProgramName;
-    const isMissingDetails = !app.phoneNumber || !Number(app.requestedAmount);
+    const isAlreadyQuickCompleted = Boolean((app as any).quickCompletedAt) && hasValidCompany && !app.isUnknownCompany;
+    const compHasPrograms = matchedComp
+      ? ((financingPrograms || []).some(p => p.companyId === matchedComp.id && p.active !== false) || (matchedComp.financingPrograms?.length || 0) > 0)
+      : false;
+    const isMissingProgram = !isAlreadyQuickCompleted && compHasPrograms && !app.selectedProgramId && !app.selectedProgramName;
+    const isMissingDetails = !isAlreadyQuickCompleted && (!app.phoneNumber || !Number(app.requestedAmount));
     return {
       isUnknownCompany,
       isMissingProgram,
@@ -906,6 +910,7 @@ export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox'
         companyName: compObj ? compObj.name : 'جهة غير معروفة',
         assignedCompanyIds: compObj ? [compObj.id] : [],
         isUnknownCompany: !compObj,
+        quickCompletedAt: compObj ? nowStr : undefined,
         selectedProgramId: progObj?.id || qcProgramId || undefined,
         selectedProgramName: progObj?.name || quickCompleteApp.selectedProgramName || undefined,
         programInterestRate: progObj?.interestRate ?? quickCompleteApp.programInterestRate,

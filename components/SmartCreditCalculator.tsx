@@ -186,10 +186,10 @@ export const SmartCreditCalculator: React.FC<SmartCreditCalculatorProps> = ({
     if (!clientSearchQuery.trim()) return eligibleClients;
     const q = clientSearchQuery.toLowerCase().trim();
     return eligibleClients.filter(c => 
-      c.name.toLowerCase().includes(q) ||
-      c.nationalId.includes(q) ||
+      (c.name || '').toLowerCase().includes(q) ||
+      (c.nationalId || '').includes(q) ||
       (c.phoneNumber && c.phoneNumber.includes(q)) ||
-      c.governorate.toLowerCase().includes(q)
+      (c.governorate || '').toLowerCase().includes(q)
     );
   }, [eligibleClients, clientSearchQuery]);
 
@@ -198,13 +198,14 @@ export const SmartCreditCalculator: React.FC<SmartCreditCalculatorProps> = ({
   const hasAppDocLink = Boolean(clientApp?.documentLink);
 
   const documentChecklist = useMemo(() => {
+    const docName = (d: any) => String(d?.name || d?.title || d?.fileName || '');
     // Standard mandatory documents required by consumer finance regulations:
     return [
       {
         id: 'national_id',
         title: 'بطاقة الرقم القومي سارية (وجه وظهر)',
         category: 'MANDATORY',
-        present: uploadedDocs.some(d => d.type === 'NATIONAL_ID' || d.name.includes('بطاقة') || d.name.includes('الرقم القومي')) || Boolean(selectedClient?.nationalId),
+        present: uploadedDocs.some(d => d.type === 'NATIONAL_ID' || docName(d).includes('بطاقة') || docName(d).includes('الرقم القومي')) || Boolean(selectedClient?.nationalId),
         weight: 30,
         note: 'إلزامية للتأكد من هوية العميل والسن القانوني وعدم وجود مانع ائتماني'
       },
@@ -212,7 +213,7 @@ export const SmartCreditCalculator: React.FC<SmartCreditCalculatorProps> = ({
         id: 'utility_receipt',
         title: 'إيصال مرافق حديث (كهرباء / مياه / غاز)',
         category: 'MANDATORY',
-        present: uploadedDocs.some(d => d.type === 'UTILITY_BILL' || d.name.includes('مرافق') || d.name.includes('كهرباء') || d.name.includes('إيصال')) || hasAppDocLink,
+        present: uploadedDocs.some(d => d.type === 'UTILITY_BILL' || docName(d).includes('مرافق') || docName(d).includes('كهرباء') || docName(d).includes('إيصال')) || hasAppDocLink,
         weight: 20,
         note: 'إثبات محل الإقامة السكني الدائم للعميل'
       },
@@ -220,7 +221,7 @@ export const SmartCreditCalculator: React.FC<SmartCreditCalculatorProps> = ({
         id: 'activity_proof',
         title: 'إثبات النشاط (حيازة زراعية / سجل تجاري / بطاقة ضريبية)',
         category: 'MANDATORY',
-        present: uploadedDocs.some(d => d.type === 'COMMERCIAL_REG' || d.type === 'LAND_DEED' || d.name.includes('سجل') || d.name.includes('حيازة') || d.name.includes('نشاط')) || (selectedClient?.profession === 'FARMER' || selectedClient?.profession === 'MERCHANT'),
+        present: uploadedDocs.some(d => d.type === 'COMMERCIAL_REG' || d.type === 'LAND_DEED' || docName(d).includes('سجل') || docName(d).includes('حيازة') || docName(d).includes('نشاط')) || (selectedClient?.profession === 'FARMER' || selectedClient?.profession === 'MERCHANT'),
         weight: 25,
         note: 'مصدر الدخل التشغيلي والقدرة على توليد السيولة النقدية'
       },
@@ -228,7 +229,7 @@ export const SmartCreditCalculator: React.FC<SmartCreditCalculatorProps> = ({
         id: 'income_proof',
         title: 'كشف حساب بنكي أو إيصال صرف / توريد محصول حديث',
         category: 'SUPPORTING',
-        present: uploadedDocs.some(d => d.type === 'INCOME_PROOF' || d.type === 'TAX_CARD' || d.name.includes('كشف') || d.name.includes('صرف') || d.name.includes('دخل')) || Boolean(clientApp?.hasRecentReceipt),
+        present: uploadedDocs.some(d => d.type === 'INCOME_PROOF' || d.type === 'TAX_CARD' || docName(d).includes('كشف') || docName(d).includes('صرف') || docName(d).includes('دخل')) || Boolean(clientApp?.hasRecentReceipt),
         weight: 15,
         note: 'إثبات حجم المعاملات النقدية السابقة وتدفقات السداد'
       },
@@ -236,7 +237,7 @@ export const SmartCreditCalculator: React.FC<SmartCreditCalculatorProps> = ({
         id: 'guarantor_form',
         title: 'إقرار وتوقيع الضامن (أو ضمانة عينية)',
         category: 'SUPPORTING',
-        present: uploadedDocs.some(d => d.type === 'GUARANTOR_ID' || d.name.includes('ضامن') || d.name.includes('إقرار')),
+        present: uploadedDocs.some(d => d.type === 'GUARANTOR_ID' || docName(d).includes('ضامن') || docName(d).includes('إقرار')),
         weight: 10,
         note: 'تغطية مخاطر التعثر للمبالغ التي تتجاوز 100,000 ج.م'
       }
