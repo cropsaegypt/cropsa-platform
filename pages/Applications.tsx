@@ -169,6 +169,7 @@ export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox'
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
   const [filterBranch, setFilterBranch] = useState<string>('ALL');
   const [filterCompanyId, setFilterCompanyId] = useState<string>('ALL');
+  const [filterRep, setFilterRep] = useState<string>('ALL');
   const [showCalculatorModal, setShowCalculatorModal] = useState<boolean>(false);
   const [showInboxModal, setShowInboxModal] = useState<boolean>(false);
   const [datePreset, setDatePreset] = useState<'ALL' | 'TODAY' | 'LAST_7_DAYS' | 'LAST_30_DAYS' | 'THIS_MONTH' | 'CUSTOM'>('ALL');
@@ -300,6 +301,14 @@ export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox'
       setNavigation(null);
     }
   }, [pendingNavigation, applications, setNavigation]);
+
+  useEffect(() => {
+    if (pendingNavigation && pendingNavigation.page === 'applications' && pendingNavigation.subTab?.startsWith('rep:')) {
+      setFilterRep(pendingNavigation.subTab.slice(4));
+      setShowAdvancedFilters(true);
+      setNavigation(null);
+    }
+  }, [pendingNavigation]);
 
   if (!currentUser) return null;
 
@@ -461,6 +470,9 @@ export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox'
       }
     }
 
+    // Employee (rep) filter
+    if (filterRep !== 'ALL' && (app.salesmanName || app.submittedByName || '').trim().toLowerCase() !== filterRep.trim().toLowerCase()) return false;
+
     // Urgency filter
     if (urgentOnly && !app.isUrgent) return false;
 
@@ -502,6 +514,7 @@ export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox'
     setFilterStatus('ALL');
     setFilterBranch('ALL');
     setFilterCompanyId('ALL');
+    setFilterRep('ALL');
     setDatePreset('ALL');
     setDateFrom('');
     setDateTo('');
@@ -513,6 +526,7 @@ export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox'
     filterStatus !== 'ALL' || 
     filterBranch !== 'ALL' || 
     filterCompanyId !== 'ALL' ||
+    filterRep !== 'ALL' ||
     datePreset !== 'ALL' || 
     dateFrom !== '' || 
     dateTo !== '' || 
@@ -1451,6 +1465,21 @@ export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox'
                   </div>
                 )}
 
+                {/* Employee (rep) Filter */}
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-bold text-slate-500">الموظف:</span>
+                  <select
+                    value={filterRep}
+                    onChange={e => setFilterRep(e.target.value)}
+                    className="bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-700 px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-crobsa-500"
+                  >
+                    <option value="ALL">كل الموظفين</option>
+                    {Array.from(new Set(applications.map(a => (a.salesmanName || a.submittedByName || '').trim()).filter(Boolean))).sort().map(n => (
+                      <option key={n} value={n}>{n}</option>
+                    ))}
+                  </select>
+                </div>
+
                 {/* Urgency Toggle */}
                 <div className="flex items-center gap-2">
                   <button
@@ -1501,6 +1530,13 @@ export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox'
                   <span className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded-lg text-[11px] font-bold border border-emerald-200">
                     الفترة: {datePreset === 'TODAY' ? 'اليوم' : datePreset === 'LAST_7_DAYS' ? 'آخر 7 أيام' : datePreset === 'LAST_30_DAYS' ? 'آخر 30 يوم' : datePreset === 'THIS_MONTH' ? 'هذا الشهر' : `${dateFrom || 'البداية'} إلى ${dateTo || 'الآن'}`}
                     <button onClick={() => { setDatePreset('ALL'); setDateFrom(''); setDateTo(''); }} className="hover:text-rose-600">✕</button>
+                  </span>
+                )}
+
+                {filterRep !== 'ALL' && (
+                  <span className="inline-flex items-center gap-1 bg-indigo-50 text-indigo-800 px-2 py-0.5 rounded-lg text-[11px] font-bold border border-indigo-200">
+                    الموظف: {filterRep}
+                    <button onClick={() => setFilterRep('ALL')} className="hover:text-rose-600">✕</button>
                   </span>
                 )}
 
