@@ -45,7 +45,9 @@ import {
   Calculator,
   Compass,
   Store,
-  Target
+  Target,
+  Calendar,
+  Inbox
 } from 'lucide-react';
 import { RoleSwitcherModal } from './RoleSwitcherModal';
 import { ClientFollowUpModal } from './ClientFollowUpModal';
@@ -90,6 +92,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, currentPage, portalTab
     t,
     isFirestoreConnected,
     applications,
+    inboxMessages,
     clientRequests,
     overdueCases,
     companies,
@@ -274,7 +277,19 @@ export const Layout: React.FC<LayoutProps> = ({ children, currentPage, portalTab
             id: 'applications',
             label: isAr ? 'طلبات التمويل' : 'Applications',
             icon: FileCheck,
-            count: applications.length
+            count: applications.filter(a => !a.isArchived && a.status !== ApplicationStatus.ARCHIVED).length
+          },
+          {
+            id: 'follow-up-agenda',
+            label: isAr ? 'أجندة المتابعات' : 'Follow-up Agenda',
+            icon: Calendar,
+            count: applications.filter(a => !a.isArchived && a.status !== ApplicationStatus.ARCHIVED && (a.needsFollowUp || a.status === ApplicationStatus.COMPANY_FOLLOW_UP)).length || undefined
+          },
+          {
+            id: 'inbox-ai',
+            label: isAr ? 'صندوق الوارد (AI)' : 'AI Inbox',
+            icon: Inbox,
+            count: (inboxMessages || []).filter(m => !m.isRead).length || undefined
           },
           {
             id: 'client-requests',

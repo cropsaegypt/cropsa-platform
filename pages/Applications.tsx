@@ -89,7 +89,7 @@ const professionLabels: Record<string, string> = {
     'EQUIPMENT_OWNER': 'معدات وآلات'
 };
 
-export const Applications: React.FC = () => {
+export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox' }> = ({ initialStandaloneView }) => {
   const { 
     currentUser, 
     applications, 
@@ -106,6 +106,7 @@ export const Applications: React.FC = () => {
     reviewApplication, 
     requestWithdrawal, 
     updateApplication, 
+    archiveApplication,
     deleteApplication,
     expediteApplication,
     pendingNavigation, 
@@ -227,7 +228,18 @@ export const Applications: React.FC = () => {
   const [qcRequestedAmount, setQcRequestedAmount] = useState<number>(0);
   const [qcApprovedAmount, setQcApprovedAmount] = useState<number>(0);
   const [qcSalesmanName, setQcSalesmanName] = useState<string>('');
+  const [qcRejectionReason, setQcRejectionReason] = useState<string>('');
   const [isSavingQc, setIsSavingQc] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (initialStandaloneView === 'agenda') {
+      setShowFollowUpAgenda(true);
+      setShowInboxModal(false);
+    } else if (initialStandaloneView === 'inbox') {
+      setShowInboxModal(true);
+      setShowFollowUpAgenda(false);
+    }
+  }, [initialStandaloneView]);
 
   useEffect(() => {
     if (selectedApp) {
@@ -369,6 +381,11 @@ export const Applications: React.FC = () => {
   };
 
   const filteredApps = applications.filter(app => {
+    // Exclude archived applications from active financing requests (they live in Smart Client DB)
+    if (app.isArchived || app.status === ApplicationStatus.ARCHIVED) {
+      return false;
+    }
+
     // Role based scoping - Strict data isolation
     if (currentUser.role === Role.SALESMAN) {
       const isMySubmission = app.submittedBy === currentUser.id || 
@@ -696,6 +713,19 @@ export const Applications: React.FC = () => {
         updates.reviewNote = trimmedNote;
       }
 
+      if (updateStageStatus === ApplicationStatus.ARCHIVED) {
+        await updateApplication(selectedApp.id, {
+          ...updates,
+          status: ApplicationStatus.ARCHIVED,
+          isArchived: true,
+          archivedAt: nowStr,
+          archivedReason: trimmedNote || 'تم النقل للأرشيف (قاعدة العملاء الذكية)'
+        });
+        await archiveApplication(selectedApp.id, trimmedNote || 'تم النقل للأرشيف (قاعدة العملاء الذكية)');
+        setSelectedApp(null);
+        return;
+      }
+
       await updateApplication(selectedApp.id, updates);
       setSelectedApp(prev => (prev ? { ...prev, ...updates } : null));
       setUpdateNoteText('');
@@ -823,11 +853,12 @@ export const Applications: React.FC = () => {
   const getIncompleteFlags = (app: Application) => {
     const hasValidCompany = Boolean(
       (app.companyId && companies.some(c => c.id === app.companyId)) ||
+      (app.companyName && app.companyName !== 'جهة غير معروفة') ||
       (app.assignedCompanyIds && app.assignedCompanyIds.some(cid => companies.some(c => c.id === cid)))
     );
     const isUnknownCompany = Boolean(app.isUnknownCompany) || !hasValidCompany;
     const isMissingProgram = !app.selectedProgramId && !app.selectedProgramName;
-    const isMissingDetails = !app.clientNationalId || app.clientNationalId.startsWith('TEMP-') || !app.phoneNumber;
+    const isMissingDetails = !app.phoneNumber || !Number(app.requestedAmount);
     return {
       isUnknownCompany,
       isMissingProgram,
@@ -850,6 +881,7 @@ export const Applications: React.FC = () => {
     setQcRequestedAmount(Number(app.requestedAmount) || 0);
     setQcApprovedAmount(Number(app.approvedAmount) || 0);
     setQcSalesmanName(app.salesmanName || '');
+    setQcRejectionReason(app.rejectionReason || '');
   };
 
   const handleSaveQuickComplete = async (e: React.FormEvent) => {
@@ -885,7 +917,8 @@ export const Applications: React.FC = () => {
         governorate: qcGovernorate.trim() || quickCompleteApp.governorate,
         requestedAmount: Number(qcRequestedAmount) || 0,
         totalAmount: Number(qcRequestedAmount) || 0,
-        approvedAmount: Number(qcApprovedAmount) || 0,
+        approvedAmount: Number(qcApprovedAmount) > 0 ? Number(qcApprovedAmount) : quickCompleteApp.approvedAmount,
+        rejectionReason: qcStatus === ApplicationStatus.REJECTED ? (qcRejectionReason.trim() || quickCompleteApp.rejectionReason || undefined) : quickCompleteApp.rejectionReason,
         salesmanName: qcSalesmanName.trim() || undefined,
         lastStageDate: nowStr,
         history: [historyEntry, ...(quickCompleteApp.history || [])]
@@ -943,46 +976,6 @@ export const Applications: React.FC = () => {
                 <span className="font-sans">إدارة المراحل</span>
               </button>
             )}
-
-            <button
-              type="button"
-              onClick={() => setShowFollowUpAgenda(true)}
-              className="bg-purple-600 hover:bg-purple-700 text-white px-3.5 py-1.5 rounded-xl font-bold shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer relative"
-              title="أجندة ومواعيد متابعات الحالات"
-            >
-              <Calendar className="h-4 w-4 text-white" />
-              <span className="font-sans">أجندة المتابعات</span>
-              {followUpAgendaApps.length > 0 && (
-                <span className="bg-amber-400 text-purple-950 text-[10px] font-black px-1.5 py-0.2 rounded-full">
-                  {followUpAgendaApps.length}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowInboxModal(true)}
-              className="bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-1.5 rounded-xl font-bold shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer relative"
-              title="صندوق الوارد الداخلي لردود شركات التمويل والذكاء الاصطناعي"
-            >
-              <Inbox className="h-4 w-4 text-white" />
-              <span className="font-sans">صندوق الوارد (AI)</span>
-              {unreadInboxCount > 0 && (
-                <span className="bg-rose-500 text-white text-[10px] font-black px-1.5 py-0.2 rounded-full border border-white">
-                  {unreadInboxCount}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowCalculatorModal(true)}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-1.5 rounded-xl font-bold shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer"
-              title="حاسبة التقسيط والأجل الداخلية للموظفة"
-            >
-              <Calculator className="h-4 w-4 text-white" />
-              <span className="font-sans">حاسبة التقسيط والأجل 🧮</span>
-            </button>
 
             <button
               type="button"
@@ -1705,30 +1698,13 @@ export const Applications: React.FC = () => {
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={(e) => {
+                    onClick={async (e) => {
                       e.stopPropagation();
-                      setDiscussionApp(app);
-                      setDiscussionTab('comments');
-                    }}
-                    className="p-1.5 text-slate-600 hover:text-sky-600 bg-slate-100 hover:bg-sky-50 rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors"
-                  >
-                    <MessageSquare className="h-3.5 w-3.5" />
-                    <span>مناقشة</span>
-                    {app.comments && app.comments.length > 0 && (
-                      <span className="bg-sky-600 text-white rounded-full text-[9px] px-1 font-bold">
-                        {app.comments.length}
-                      </span>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
+                      if (!app.isUrgent) await expediteApplication(app.id);
                       setExternalDispatchApp(app);
                     }}
-                    className="p-1.5 text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors border border-emerald-200"
-                    title="مراسلة واستعجال الشركة خارجياً (واتساب / إيميل)"
+                    className="p-1.5 text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors border border-emerald-200 cursor-pointer"
+                    title="استعجال فحص الطلب ومراسلة الشركة"
                   >
                     <Send className="h-3.5 w-3.5" />
                     <span>استعجال</span>
@@ -1750,21 +1726,19 @@ export const Applications: React.FC = () => {
                     </button>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      openQuickComplete(app);
-                    }}
-                    className={`px-2.5 py-1.5 text-xs font-bold rounded-lg transition-colors cursor-pointer flex items-center gap-1 ${
-                      inc.needsYellowHighlight || inc.isMissingProgram || inc.isMissingDetails
-                        ? 'bg-amber-500 hover:bg-amber-600 text-white'
-                        : 'bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200'
-                    }`}
-                  >
-                    <Zap className="h-3.5 w-3.5" />
-                    <span>استكمال</span>
-                  </button>
+                  {(inc.isUnknownCompany || inc.isMissingProgram || inc.isMissingDetails) && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openQuickComplete(app);
+                      }}
+                      className="px-2.5 py-1.5 text-xs font-bold rounded-lg transition-colors cursor-pointer flex items-center gap-1 bg-amber-500 hover:bg-amber-600 text-white"
+                    >
+                      <Zap className="h-3.5 w-3.5" />
+                      <span>استكمال</span>
+                    </button>
+                  )}
 
                   <button 
                     type="button"
@@ -1961,49 +1935,19 @@ export const Applications: React.FC = () => {
                     {new Date(app.submittedAt).toLocaleDateString('ar-EG')}
                   </td>
                   <td className="px-5 py-3.5 text-left flex justify-end gap-1.5">
-                    {/* Discussion & Comments Modal Button */}
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setDiscussionApp(app);
-                        setDiscussionTab('comments');
-                      }}
-                      className="relative text-sky-700 bg-sky-50 hover:bg-sky-100 p-2 rounded-lg transition-colors border border-sky-200"
-                      title="المناقشة واستفسارات الملف"
-                    >
-                      <MessageSquare className="h-3.5 w-3.5" />
-                      {app.comments && app.comments.length > 0 && (
-                        <span className="absolute -top-1 -right-1 bg-sky-700 text-white rounded-full text-[9px] w-4 h-4 flex items-center justify-center font-bold">
-                          {app.comments.length}
-                        </span>
-                      )}
-                    </button>
-
-                    {/* Quick Expedite Button if not urgent */}
-                    {!app.isUrgent && (
-                      <button
-                        onClick={async (e) => {
-                          e.stopPropagation();
-                          await expediteApplication(app.id);
-                        }}
-                        className="text-amber-600 bg-amber-50 hover:bg-amber-100 p-2 rounded-lg transition-colors border border-amber-200"
-                        title="استعجال فحص الطلب"
-                      >
-                        <Zap className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-
-                    {/* External Company Dispatch / Expedite (واتساب / إيميل) */}
+                    {/* Unified Expedite & Company Dispatch (استعجال فحص الطلب + مراسلة الشركة) */}
                     <button
                       type="button"
-                      onClick={(e) => {
+                      onClick={async (e) => {
                         e.stopPropagation();
+                        if (!app.isUrgent) await expediteApplication(app.id);
                         setExternalDispatchApp(app);
                       }}
-                      className="text-emerald-700 bg-emerald-50 hover:bg-emerald-100 p-2 rounded-lg transition-colors border border-emerald-200"
-                      title="مراسلة واستعجال الشركة خارجياً (واتساب / بريد إلكتروني)"
+                      className="text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1.5 rounded-lg transition-colors border border-emerald-200 flex items-center gap-1 text-xs font-bold cursor-pointer"
+                      title="استعجال فحص الطلب ومراسلة الشركة"
                     >
                       <Send className="h-3.5 w-3.5" />
+                      <span>استعجال</span>
                     </button>
 
                     {currentUser.role === Role.INSTALLMENT_COMPANY && app.status === ApplicationStatus.PENDING_ADMIN && (
@@ -2031,28 +1975,31 @@ export const Applications: React.FC = () => {
                       </button>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        openQuickComplete(app);
-                      }}
-                      className={`font-bold text-xs rounded-lg px-2.5 py-1.5 transition-all border cursor-pointer flex items-center gap-1 ${
-                        inc.needsYellowHighlight || inc.isMissingProgram || inc.isMissingDetails
-                          ? 'bg-amber-500 hover:bg-amber-600 text-white border-amber-600 shadow-xs'
-                          : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'
-                      }`}
-                      title="تحديث سريع للشركة ونوع البرنامج والبيانات المتبقية"
-                    >
-                      <Zap className="h-3.5 w-3.5" />
-                      <span>استكمال سريع</span>
-                    </button>
+                    {(inc.isUnknownCompany || inc.isMissingProgram || inc.isMissingDetails) && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openQuickComplete(app);
+                        }}
+                        className="font-bold text-xs rounded-lg px-2.5 py-1.5 transition-all border cursor-pointer flex items-center gap-1 bg-amber-500 hover:bg-amber-600 text-white border-amber-600 shadow-xs"
+                        title="تحديث سريع للشركة ونوع البرنامج والبيانات المتبقية"
+                      >
+                        <Zap className="h-3.5 w-3.5" />
+                        <span>استكمال سريع</span>
+                      </button>
+                    )}
 
                     <button 
                       onClick={() => { setSelectedApp(app); setIsEditing(false); setNextStatus(''); setIsRejecting(false); }}
-                      className="text-sky-700 hover:text-sky-800 bg-sky-50 hover:bg-sky-100 font-semibold text-xs rounded-lg px-3 py-1.5 transition-all border border-sky-100 cursor-pointer"
+                      className="relative text-sky-700 hover:text-sky-800 bg-sky-50 hover:bg-sky-100 font-semibold text-xs rounded-lg px-3 py-1.5 transition-all border border-sky-200 cursor-pointer flex items-center gap-1"
                     >
-                      تحديثات الحالة
+                      <span>تحديثات ومناقشة</span>
+                      {app.comments && app.comments.length > 0 && (
+                        <span className="bg-sky-700 text-white rounded-full text-[9px] px-1.5 py-0.2 font-bold">
+                          {app.comments.length}
+                        </span>
+                      )}
                     </button>
                     {(currentUser.role === Role.ADMIN || currentUser.role === Role.SUPER_ADMIN) && (
                       <button
@@ -2124,14 +2071,27 @@ export const Applications: React.FC = () => {
                       </button>
                     )}
                     {(currentUser.role === Role.ADMIN || currentUser.role === Role.SUPER_ADMIN) && !isEditing && (
-                      <button 
+                      <>
+                        <button
                           type="button"
-                          onClick={() => setAppToDelete(selectedApp)} 
-                          className="p-2 hover:bg-rose-50 text-rose-600 rounded-xl transition-colors border border-rose-200 cursor-pointer"
-                          title="حذف الطلب نهائياً (صلاحية مدير النظام)"
-                      >
-                          <Trash2 className="h-4 w-4" />
-                      </button>
+                          onClick={async () => {
+                            await archiveApplication(selectedApp.id, 'نقل يدوي للأرشيف (قاعدة العملاء الذكية)');
+                            setSelectedApp(null);
+                          }}
+                          className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition-colors font-bold text-xs flex items-center gap-1.5 border border-slate-300 cursor-pointer"
+                          title="نقل الحالة للأرشيف (قاعدة بيانات العملاء الذكية)"
+                        >
+                          <span>أرشفة لقاعدة العملاء</span>
+                        </button>
+                        <button 
+                            type="button"
+                            onClick={() => setAppToDelete(selectedApp)} 
+                            className="p-2 hover:bg-rose-50 text-rose-600 rounded-xl transition-colors border border-rose-200 cursor-pointer"
+                            title="حذف الطلب نهائياً (صلاحية مدير النظام)"
+                        >
+                            <Trash2 className="h-4 w-4" />
+                        </button>
+                      </>
                     )}
                     <button onClick={() => { setSelectedApp(null); setIsRejecting(false); setIsEditing(false); setSelectedCompanyIds([]); setShowClientModal(false); }} className="p-2 hover:bg-gray-100 rounded-full transition-colors text-gray-500">
                     <X className="h-6 w-6" />
@@ -2541,6 +2501,9 @@ export const Applications: React.FC = () => {
                            {workflowStages.map(st => (
                              <option key={st.key} value={st.key}>{st.label}</option>
                            ))}
+                           {!workflowStages.some(s => s.key === ApplicationStatus.ARCHIVED) && (
+                             <option value={ApplicationStatus.ARCHIVED}>أرشيف (قاعدة العملاء الذكية)</option>
+                           )}
                          </select>
                        </div>
 
@@ -3566,15 +3529,29 @@ export const Applications: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block font-bold text-emerald-700 mb-1">المبلغ المعتمد (ج.م)</label>
+                  <label className="block font-bold text-emerald-700 mb-1">المبلغ المعتمد / الليمت (اختياري)</label>
                   <input
                     type="number"
                     value={qcApprovedAmount || ''}
                     onChange={(e) => setQcApprovedAmount(Number(e.target.value))}
+                    placeholder="اختياري..."
                     className="w-full bg-emerald-50/50 border border-emerald-300 rounded-xl px-3 py-2 font-mono font-bold text-emerald-900 outline-none focus:ring-2 focus:ring-emerald-500"
                   />
                 </div>
               </div>
+
+              {qcStatus === ApplicationStatus.REJECTED && (
+                <div>
+                  <label className="block font-bold text-rose-700 mb-1">سبب الرفض</label>
+                  <input
+                    type="text"
+                    value={qcRejectionReason}
+                    onChange={(e) => setQcRejectionReason(e.target.value)}
+                    placeholder="اكتب سبب الرفض..."
+                    className="w-full bg-rose-50/60 border border-rose-300 rounded-xl px-3 py-2 font-bold text-rose-900 outline-none focus:ring-2 focus:ring-rose-500"
+                  />
+                </div>
+              )}
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
                 <button

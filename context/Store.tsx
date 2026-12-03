@@ -609,7 +609,8 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     { id: 'stg_9', key: ApplicationStatus.APPROVED, label: 'طلب معتمد', color: 'emerald', order: 9, isFinal: true },
     { id: 'stg_10', key: ApplicationStatus.AMOUNT_TRANSFERRED, label: 'تم تحويل المبلغ', color: 'blue', order: 10, isFinal: true },
     { id: 'stg_11', key: ApplicationStatus.REJECTED, label: 'مرفوض', color: 'rose', order: 11, isFinal: true },
-    { id: 'stg_12', key: ApplicationStatus.CANCELLED_BY_CLIENT, label: 'إلغاء من العميل', color: 'slate', order: 12, isFinal: true }
+    { id: 'stg_12', key: ApplicationStatus.CANCELLED_BY_CLIENT, label: 'إلغاء من العميل', color: 'slate', order: 12, isFinal: true },
+    { id: 'stg_13', key: ApplicationStatus.ARCHIVED, label: 'أرشيف (قاعدة العملاء الذكية)', color: 'slate', order: 13, isFinal: true }
   ];
 
   const [workflowStages, setWorkflowStages] = useState<WorkflowStageConfig[]>(() => {
@@ -6793,15 +6794,82 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   // ARCHIVING & DATABASE OPTIMIZATION (الأرشفة التلقائية وتنظيف قاعدة البيانات)
   // =========================================================================
   const archiveApplication = async (appId: string, reason?: string) => {
-    const defaultReason = reason || 'أرشفة يدوية';
+    const defaultReason = reason || 'تم النقل للأرشيف (قاعدة العملاء الذكية)';
     const nowStr = new Date().toISOString();
+    const targetApp = applications.find(a => a.id === appId);
     const updates: Partial<Application> = {
+      status: ApplicationStatus.ARCHIVED,
       isArchived: true,
       archivedAt: nowStr,
       archivedReason: defaultReason
     };
     await updateApplication(appId, updates);
-    addAuditLog('ARCHIVE_APPLICATION', `Archived application ${appId}: ${defaultReason}`, appId);
+
+    // Move/upsert client into Smart Client Database (clients_data)
+    if (targetApp) {
+      const nid = (targetApp.clientNationalId || '').replace(/\D/g, '');
+      const phTail = (targetApp.phoneNumber || '').replace(/\D/g, '').slice(-9);
+      const normName = (targetApp.clientName || '').trim().toLowerCase();
+
+      setClients(prev => {
+        const idx = prev.findIndex(c => {
+          const cNid = (c.nationalId || '').replace(/\D/g, '');
+          const cPhTail = (c.phoneNumber || '').replace(/\D/g, '').slice(-9);
+          const cName = (c.name || '').trim().toLowerCase();
+          if (nid.length === 14 && cNid === nid) return true;
+          if (phTail.length >= 9 && cPhTail === phTail) return true;
+          if (normName && cName === normName) return true;
+          return false;
+        });
+
+        let nextClients: Client[];
+        if (idx >= 0) {
+          const existing = prev[idx];
+          const updatedClient: Client = {
+            ...existing,
+            phoneNumber: existing.phoneNumber || targetApp.phoneNumber,
+            governorate: existing.governorate || targetApp.governorate,
+            profession: existing.profession || targetApp.profession,
+            companyName: targetApp.companyName || existing.companyName,
+            totalApprovedAmount: targetApp.approvedAmount || existing.totalApprovedAmount || targetApp.requestedAmount,
+            lastFinanceDate: targetApp.submittedAt || existing.lastFinanceDate || nowStr,
+            notes: existing.notes ? `${existing.notes}\n[أرشيف] ${defaultReason}` : `[أرشيف] ${defaultReason}`,
+          };
+          nextClients = prev.map((c, i) => i === idx ? updatedClient : c);
+        } else {
+          const newClient: Client = {
+            id: `cli_arch_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+            name: targetApp.clientName,
+            nationalId: targetApp.clientNationalId || `TEMP-${Date.now().toString().slice(-6)}`,
+            phoneNumber: targetApp.phoneNumber,
+            governorate: targetApp.governorate || 'القاهرة',
+            profession: targetApp.profession || 'FARMER',
+            addedBy: currentUser?.id || 'system',
+            addedAt: nowStr,
+            creditRating: targetApp.status === ApplicationStatus.REJECTED ? 'C' : 'B',
+            totalApprovedAmount: targetApp.approvedAmount || targetApp.requestedAmount,
+            companyName: targetApp.companyName,
+            lastFinanceDate: targetApp.submittedAt || nowStr,
+            notes: targetApp.description ? `${targetApp.description} | ${defaultReason}` : defaultReason
+          };
+          nextClients = [newClient, ...prev];
+        }
+
+        try { localStorage.setItem('cropsa_clients', JSON.stringify(nextClients)); } catch {}
+        if (supabase) {
+          Promise.resolve(
+            supabase.from('system_settings').upsert({
+              id: 'clients_data',
+              data: nextClients,
+              updated_at: nowStr
+            })
+          ).catch(() => {});
+        }
+        return nextClients;
+      });
+    }
+
+    addAuditLog('ARCHIVE_APPLICATION', `Archived application ${appId} to Smart Client DB: ${defaultReason}`, appId);
   };
 
   const unarchiveApplication = async (appId: string) => {

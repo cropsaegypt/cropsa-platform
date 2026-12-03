@@ -221,6 +221,10 @@ const AppContent: React.FC = () => {
         return (currentUser.role === Role.SUPER_ADMIN || currentUser.role === Role.ADMIN) ? <ClientRequests /> : <Dashboard />;
       case 'applications': 
         return <Applications />;
+      case 'follow-up-agenda':
+        return <Applications initialStandaloneView="agenda" />;
+      case 'inbox-ai':
+        return <Applications initialStandaloneView="inbox" />;
       case 'new-application': 
         return <NewApplication onSuccess={() => handleNavigate('applications')} />;
       case 'users': 

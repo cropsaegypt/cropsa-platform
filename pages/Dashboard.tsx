@@ -72,9 +72,17 @@ export const Dashboard: React.FC = () => {
   const stats = useMemo(() => {
     if (!currentUser) return null;
 
+    const matchesUserApp = (app: any, u: any) => {
+      if (app.submittedBy === u.id || app.salesmanId === u.id) return true;
+      if (u.erpUserId && (app.submittedBy === u.erpUserId || app.salesmanId === u.erpUserId)) return true;
+      if (u.name && app.salesmanName && app.salesmanName.trim().toLowerCase() === u.name.trim().toLowerCase()) return true;
+      if (u.name && app.submittedByName && app.submittedByName.trim().toLowerCase() === u.name.trim().toLowerCase()) return true;
+      return false;
+    };
+
     let myApps = applications;
     if (currentUser.role === Role.SUPPLIER || currentUser.role === Role.SALESMAN) {
-      myApps = applications.filter(app => app.submittedBy === currentUser.id);
+      myApps = applications.filter(app => matchesUserApp(app, currentUser));
     } else if (currentUser.role === Role.INSTALLMENT_COMPANY) {
       const compId = currentUser.companyId || currentUser.id;
       myApps = applications.filter(app => 
@@ -118,20 +126,45 @@ export const Dashboard: React.FC = () => {
     // Ranking Data for Super Admin & Operations Admin
     let rankingData: any[] = [];
     if (currentUser.role === Role.SUPER_ADMIN || currentUser.role === Role.ADMIN) {
+      const matchedAppIds = new Set<string>();
       rankingData = users
         .filter(u => u.role === Role.SUPPLIER || u.role === Role.SALESMAN)
         .map(u => {
-           const userApps = applications.filter(app => app.submittedBy === u.id);
+           const userApps = applications.filter(app => matchesUserApp(app, u));
+           userApps.forEach(a => matchedAppIds.add(a.id));
            return {
              id: u.id,
              name: u.name,
              role: u.role,
              totalApps: userApps.length,
-             approvedApps: userApps.filter(a => a.status === ApplicationStatus.APPROVED).length,
-             totalVolume: userApps.reduce((sum, a) => sum + (a.approvedAmount || 0), 0)
+             approvedApps: userApps.filter(a => a.status === ApplicationStatus.APPROVED || a.status === ApplicationStatus.AMOUNT_TRANSFERRED).length,
+             totalVolume: userApps.reduce((sum, a) => sum + (a.approvedAmount || a.requestedAmount || 0), 0)
            };
-        })
-        .sort((a, b) => b.totalApps - a.totalApps);
+        });
+
+      // Also include any ERP / salesmanName not yet matched to a user object
+      const extraByRep = new Map<string, any[]>();
+      applications.forEach(app => {
+        if (matchedAppIds.has(app.id)) return;
+        const repLabel = (app.salesmanName || app.submittedByName || '').trim();
+        if (!repLabel || repLabel === 'موظف مبيعات' || repLabel === 'موظف الـ ERP') return;
+        const key = repLabel.toLowerCase();
+        if (!extraByRep.has(key)) extraByRep.set(key, []);
+        extraByRep.get(key)!.push(app);
+      });
+      extraByRep.forEach((appsList, key) => {
+        const displayName = (appsList[0]?.salesmanName || appsList[0]?.submittedByName || key).trim();
+        rankingData.push({
+          id: `rep_${key}`,
+          name: displayName,
+          role: Role.SALESMAN,
+          totalApps: appsList.length,
+          approvedApps: appsList.filter(a => a.status === ApplicationStatus.APPROVED || a.status === ApplicationStatus.AMOUNT_TRANSFERRED).length,
+          totalVolume: appsList.reduce((sum, a) => sum + (a.approvedAmount || a.requestedAmount || 0), 0)
+        });
+      });
+
+      rankingData.sort((a, b) => b.totalApps - a.totalApps);
     }
 
     // Recent 5 applications

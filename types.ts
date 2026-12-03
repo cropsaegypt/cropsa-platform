@@ -38,7 +38,8 @@ export enum ApplicationStatus {
   REJECTED = 'REJECTED', // مرفوض
   WITHDRAWN = 'WITHDRAWN', // طلب مسحوب
   CANCELLED_BY_CLIENT = 'CANCELLED_BY_CLIENT', // إلغاء من العميل
-  AMOUNT_TRANSFERRED = 'AMOUNT_TRANSFERRED' // تم تحويل المبلغ
+  AMOUNT_TRANSFERRED = 'AMOUNT_TRANSFERRED', // تم تحويل المبلغ
+  ARCHIVED = 'ARCHIVED' // أرشيف (قاعدة العملاء الذكية)
 }
 
 export const STATUS_ARABIC: Record<string, string> = {
@@ -57,7 +58,8 @@ export const STATUS_ARABIC: Record<string, string> = {
   [ApplicationStatus.REJECTED]: 'مرفوض',
   [ApplicationStatus.WITHDRAWN]: 'طلب مسحوب',
   [ApplicationStatus.CANCELLED_BY_CLIENT]: 'إلغاء من العميل',
-  [ApplicationStatus.AMOUNT_TRANSFERRED]: 'تم تحويل المبلغ'
+  [ApplicationStatus.AMOUNT_TRANSFERRED]: 'تم تحويل المبلغ',
+  [ApplicationStatus.ARCHIVED]: 'أرشيف (قاعدة العملاء الذكية)'
 };
 
 export const STATUS_ENGLISH: Record<string, string> = {
