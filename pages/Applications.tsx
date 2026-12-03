@@ -445,7 +445,7 @@ export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox'
     // Status Filter
     if (filterStatus === 'NEEDS_UPDATE') {
       if (!app.needsUpdate) return false;
-    } else if (filterStatus !== 'ALL' && app.status !== filterStatus) {
+    } else if (filterStatus !== 'ALL' && app.status !== filterStatus && !(filterStatus === ApplicationStatus.ARCHIVED && app.isArchived)) {
       return false;
     }
 
