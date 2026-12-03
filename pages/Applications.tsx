@@ -1363,6 +1363,9 @@ export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox'
                 <option value={ApplicationStatus.REJECTED}>مرفوض ({applications.filter(a => a.status === ApplicationStatus.REJECTED).length})</option>
                 <option value={ApplicationStatus.CANCELLED_BY_CLIENT}>إلغاء من العميل ({applications.filter(a => a.status === ApplicationStatus.CANCELLED_BY_CLIENT).length})</option>
                 <option value={ApplicationStatus.PENDING_ADMIN}>بانتظار توجيه الأدمن ({applications.filter(a => a.status === ApplicationStatus.PENDING_ADMIN).length})</option>
+                {workflowStages.filter(st => ![ApplicationStatus.RECEIVED, ApplicationStatus.APPROVED, ApplicationStatus.PAPER_REVIEW, ApplicationStatus.ISCORE_CHECK, ApplicationStatus.FIELD_INVESTIGATION, ApplicationStatus.CONTRACT_SIGNING, ApplicationStatus.AMOUNT_TRANSFERRED, ApplicationStatus.REJECTED, ApplicationStatus.CANCELLED_BY_CLIENT, ApplicationStatus.PENDING_ADMIN].includes(st.key as ApplicationStatus)).map(st => (
+                  <option key={st.key} value={st.key}>{st.label} ({applications.filter(a => a.status === st.key).length})</option>
+                ))}
               </select>
             </div>
 
