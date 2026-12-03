@@ -521,6 +521,7 @@ export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox'
   const companyStats = React.useMemo(() => {
     return companies.map(comp => {
       const compApps = applications.filter(app => {
+        if (app.isArchived || app.status === ApplicationStatus.ARCHIVED) return false;
         return (
           app.companyId === comp.id ||
           app.assignedCompanyIds?.includes(comp.id) ||
