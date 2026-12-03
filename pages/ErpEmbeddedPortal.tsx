@@ -21,7 +21,9 @@ import {
   Eye,
   History,
   Filter,
-  Trash2
+  Trash2,
+  LayoutGrid,
+  Columns
 } from 'lucide-react';
 import { useStore } from '../context/Store';
 import { Application, ApplicationDocument, ApplicationStatus, STATUS_ARABIC } from '../types';
@@ -103,6 +105,7 @@ export const ErpEmbeddedPortal: React.FC = () => {
   const [trackerCompanyFilter, setTrackerCompanyFilter] = useState<string>('ALL');
   const [trackerUpdateFilter, setTrackerUpdateFilter] = useState<'ALL' | 'UPDATED' | 'STALE'>('ALL');
   const [trackerRepFilter, setTrackerRepFilter] = useState<string>('ALL');
+  const [trackerViewMode, setTrackerViewMode] = useState<'kanban' | 'grid'>('kanban');
 
   const [selectedCase, setSelectedCase] = useState<Application | null>(null);
   const [previewDoc, setPreviewDoc] = useState<ApplicationDocument | null>(null);
@@ -266,7 +269,7 @@ export const ErpEmbeddedPortal: React.FC = () => {
   };
 
   const visibleCases = useMemo(() => {
-    const erpOnly = applications.filter(isErpOriginatedApp);
+    const erpOnly = applications.filter(app => !app.isArchived && app.status !== ApplicationStatus.ARCHIVED && isErpOriginatedApp(app));
     if (isAdminInErp) return erpOnly;
     const norm = (s?: string) => (s || '').trim().toLowerCase();
     const myName = norm(repName);
@@ -923,14 +926,42 @@ export const ErpEmbeddedPortal: React.FC = () => {
                   <Filter className="h-4 w-4 text-emerald-600" />
                   <span>فلاتر البحث والمتابعة</span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => refreshCloudData()}
-                  className="bg-slate-100 hover:bg-slate-200 text-slate-800 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  <span>تحديث فوري</span>
-                </button>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setTrackerViewMode('kanban')}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        trackerViewMode === 'kanban'
+                          ? 'bg-emerald-600 text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Columns className="h-3.5 w-3.5" />
+                      <span>كانبان المراحل</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTrackerViewMode('grid')}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        trackerViewMode === 'grid'
+                          ? 'bg-emerald-600 text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <LayoutGrid className="h-3.5 w-3.5" />
+                      <span>شبكة الكروت</span>
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => refreshCloudData()}
+                    className="bg-slate-100 hover:bg-slate-200 text-slate-800 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>تحديث فوري</span>
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
@@ -996,6 +1027,102 @@ export const ErpEmbeddedPortal: React.FC = () => {
               <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-slate-400 text-xs">
                 لا توجد طلبات تطابق معايير البحث الحالية.
               </div>
+            ) : trackerViewMode === 'kanban' ? (
+              (() => {
+                const orderedKeys: string[] = workflowStages.map(s => s.key);
+                filteredTrackerCases.forEach(a => {
+                  if (!orderedKeys.includes(a.status)) orderedKeys.push(a.status);
+                });
+                const activeStages = orderedKeys.filter(stKey =>
+                  filteredTrackerCases.some(a => a.status === stKey)
+                );
+
+                return (
+                  <div className="flex gap-4 overflow-x-auto pb-4 items-start" dir="rtl">
+                    {activeStages.map(stageKey => {
+                      const stageApps = filteredTrackerCases.filter(a => a.status === stageKey);
+                      const stageTotal = stageApps.reduce((s, a) => s + (Number(a.approvedAmount || a.requestedAmount) || 0), 0);
+                      return (
+                        <div
+                          key={stageKey}
+                          className="min-w-[300px] max-w-[320px] shrink-0 bg-slate-100/90 border border-slate-200 rounded-2xl flex flex-col max-h-[68vh]"
+                        >
+                          <div className="p-3.5 border-b border-slate-200 bg-white rounded-t-2xl flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <h4 className="font-black text-xs text-slate-900 truncate">
+                                {getStageLabel(stageKey)}
+                              </h4>
+                              <p className="text-[10px] text-slate-500 font-mono mt-0.5">
+                                {stageTotal.toLocaleString()} ج.م
+                              </p>
+                            </div>
+                            <span className="bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-black px-2.5 py-0.5 rounded-full shrink-0">
+                              {stageApps.length}
+                            </span>
+                          </div>
+
+                          <div className="p-2.5 space-y-2.5 overflow-y-auto flex-1">
+                            {stageApps.map(app => {
+                              const isUpdated = hasRecentUpdate(app);
+                              const isFinal = isApplicationFinalized(app.status);
+                              const cardColor = isUpdated
+                                ? 'bg-emerald-50 border-emerald-400 border-r-4 border-r-emerald-600'
+                                : !isFinal
+                                ? 'bg-rose-50 border-rose-300 border-r-4 border-r-rose-500'
+                                : 'bg-white border-slate-200';
+                              const tb = getClientTypeBadge(app.profession);
+
+                              return (
+                                <div
+                                  key={app.id}
+                                  onClick={() => setSelectedCase(app)}
+                                  className={`p-3 rounded-xl border transition-all cursor-pointer shadow-2xs hover:shadow-md space-y-2 ${cardColor}`}
+                                >
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="min-w-0">
+                                      <h5 className="font-black text-xs text-slate-900 truncate">{app.clientName}</h5>
+                                      <p className="text-[10px] text-slate-500 font-mono flex items-center gap-1 mt-0.5">
+                                        <Phone className="h-2.5 w-2.5" /> {app.phoneNumber || 'بدون هاتف'}
+                                      </p>
+                                    </div>
+                                    <span className={`px-2 py-0.5 rounded-md text-[10px] font-black border shrink-0 ${tb.className}`}>
+                                      {tb.label}
+                                    </span>
+                                  </div>
+
+                                  <div className="flex items-center gap-1 flex-wrap text-[10px] font-bold">
+                                    {isUpdated ? (
+                                      <span className="bg-emerald-600 text-white px-1.5 py-0.5 rounded">🟢 حديث</span>
+                                    ) : !isFinal ? (
+                                      <span className="bg-rose-600 text-white px-1.5 py-0.5 rounded">🔴 بدون تحديث</span>
+                                    ) : null}
+                                    {app.isDuplicateRequest && (
+                                      <span className="bg-amber-200 text-amber-950 px-1.5 py-0.5 rounded">⚠️ متكرر</span>
+                                    )}
+                                    <span className="bg-white/90 text-slate-700 border border-slate-200 px-1.5 py-0.5 rounded">
+                                      📎 {app.documents?.length || 0}
+                                    </span>
+                                  </div>
+
+                                  <div className="flex items-center justify-between text-[11px] pt-1.5 border-t border-slate-200/70">
+                                    <span className="font-bold text-slate-700 truncate max-w-[160px]">
+                                      {app.companyName || 'قيد التوجيه'}
+                                      {app.salesmanName ? ` • ${app.salesmanName}` : ''}
+                                    </span>
+                                    <span className="font-black font-mono text-emerald-700 shrink-0">
+                                      {(app.approvedAmount || app.requestedAmount).toLocaleString()} ج.م
+                                    </span>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {filteredTrackerCases.map(app => {
