@@ -215,7 +215,7 @@ export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox'
   const [showFollowUpAgenda, setShowFollowUpAgenda] = useState<boolean>(false);
   const [agendaTab, setAgendaTab] = useState<'ALL' | 'TODAY_OVERDUE' | 'UPCOMING'>('ALL');
   const [historyStageFilter, setHistoryStageFilter] = useState<string>('ALL');
-  const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
+  const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list'); const [collapsedStages, setCollapsedStages] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('kanban_collapsed') || '[]'); } catch { return []; } }); const toggleStageCollapse = (st: string) => setCollapsedStages(prev => { const n = prev.includes(st) ? prev.filter(x => x !== st) : [...prev, st]; try { localStorage.setItem('kanban_collapsed', JSON.stringify(n)); } catch {} return n; });
   const [showStagesManager, setShowStagesManager] = useState<boolean>(false);
 
   // Quick Complete Modal state (for updating Company, Program & remaining details fast)
@@ -1605,10 +1605,10 @@ export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox'
           const orderedStages = Array.from(
             new Set([
               ...workflowStages.map(s => s.key),
-              ...Object.values(ApplicationStatus),
+              // all workflow stages are shown, even when empty
               ...filteredApps.map(a => a.status)
             ])
-          ).filter(st => filteredApps.some(a => a.status === st));
+          ).filter(st => st !== ApplicationStatus.ARCHIVED);
 
           if (orderedStages.length === 0) {
             return (
@@ -1626,10 +1626,10 @@ export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox'
                 return (
                   <div
                     key={stage}
-                    className="min-w-[300px] max-w-[340px] w-[320px] shrink-0 bg-slate-50/90 rounded-2xl border border-slate-200/90 flex flex-col max-h-[75vh]"
+                    className={`${collapsedStages.includes(stage) ? "min-w-[130px] w-[130px]" : "min-w-[300px] max-w-[340px] w-[320px]"} shrink-0 bg-slate-50/90 rounded-2xl border border-slate-200/90 flex flex-col max-h-[75vh]`}
                   >
                     {/* Column Header */}
-                    <div className="p-3.5 border-b border-slate-200/80 bg-white rounded-t-2xl space-y-1.5">
+                    <div onClick={() => toggleStageCollapse(stage)} title="طي / فتح العمود" className="p-3.5 border-b border-slate-200/80 bg-white rounded-t-2xl space-y-1.5 cursor-pointer select-none">
                       <div className="flex items-center justify-between gap-2">
                         <span className={`px-2.5 py-1 rounded-lg text-xs font-black border ${getStatusColor(stage)}`}>
                           {getStageLabel(stage)}
@@ -1645,7 +1645,7 @@ export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox'
                     </div>
 
                     {/* Column Cards */}
-                    <div className="p-2.5 space-y-2.5 overflow-y-auto flex-1">
+                    <div className={`p-2.5 space-y-2.5 overflow-y-auto flex-1 ${collapsedStages.includes(stage) ? "hidden" : ""}`}>
                       {stageApps.map(app => {
                         const sla = getApplicationSlaStatus(app);
                         const inc = getIncompleteFlags(app);
