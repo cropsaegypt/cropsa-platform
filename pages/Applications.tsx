@@ -231,6 +231,14 @@ export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox'
   const [qcRejectionReason, setQcRejectionReason] = useState<string>('');
   const [isSavingQc, setIsSavingQc] = useState<boolean>(false);
 
+  // Multi-select & Bulk Actions state
+  const [multiSelectMode, setMultiSelectMode] = useState<boolean>(false);
+  const [selectedBulkIds, setSelectedBulkIds] = useState<Set<string>>(new Set());
+  const [bulkTargetStage, setBulkTargetStage] = useState<string>('');
+  const [bulkTargetCompanyId, setBulkTargetCompanyId] = useState<string>('');
+  const [bulkTargetProgramId, setBulkTargetProgramId] = useState<string>('');
+  const [isApplyingBulk, setIsApplyingBulk] = useState<boolean>(false);
+
   useEffect(() => {
     if (initialStandaloneView === 'agenda') {
       setShowFollowUpAgenda(true);
@@ -936,6 +944,118 @@ export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox'
     }
   };
 
+  const toggleBulkSelectId = (id: string) => {
+    setSelectedBulkIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleBulkSelectAllVisible = () => {
+    const allIds = filteredApps.map(a => a.id);
+    const allSelected = allIds.length > 0 && allIds.every(id => selectedBulkIds.has(id));
+    if (allSelected) {
+      setSelectedBulkIds(new Set());
+    } else {
+      setSelectedBulkIds(new Set(allIds));
+    }
+  };
+
+  const handleBulkStageChange = async () => {
+    if (!bulkTargetStage || selectedBulkIds.size === 0) return;
+    setIsApplyingBulk(true);
+    try {
+      const nowStr = new Date().toISOString();
+      const ids = Array.from(selectedBulkIds);
+      if (bulkTargetStage === ApplicationStatus.ARCHIVED) {
+        for (const id of ids) {
+          await archiveApplication(id, 'أرشفة جماعية من التحديد المتعدد');
+        }
+      } else {
+        for (const id of ids) {
+          const app = applications.find(a => a.id === id);
+          if (!app) continue;
+          const stageLabel = getStageLabel(bulkTargetStage);
+          await updateApplication(id, {
+            status: bulkTargetStage as ApplicationStatus,
+            lastStageDate: nowStr,
+            history: [
+              {
+                action: bulkTargetStage,
+                timestamp: nowStr,
+                performedBy: currentUser.id,
+                performedByName: currentUser.name,
+                details: `تغيير جماعي للمرحلة إلى: ${stageLabel}`
+              },
+              ...(app.history || [])
+            ]
+          });
+        }
+      }
+      setSelectedBulkIds(new Set());
+      setBulkTargetStage('');
+    } finally {
+      setIsApplyingBulk(false);
+    }
+  };
+
+  const handleBulkCompanyProgramChange = async () => {
+    if (!bulkTargetCompanyId || selectedBulkIds.size === 0) return;
+    setIsApplyingBulk(true);
+    try {
+      const nowStr = new Date().toISOString();
+      const compObj = companies.find(c => c.id === bulkTargetCompanyId);
+      const progObj = bulkTargetProgramId ? (financingPrograms || []).find(p => p.id === bulkTargetProgramId) : undefined;
+      const ids = Array.from(selectedBulkIds);
+      for (const id of ids) {
+        const app = applications.find(a => a.id === id);
+        if (!app) continue;
+        await updateApplication(id, {
+          companyId: compObj?.id || bulkTargetCompanyId,
+          companyName: compObj?.name || app.companyName,
+          assignedCompanyIds: [compObj?.id || bulkTargetCompanyId],
+          isUnknownCompany: false,
+          quickCompletedAt: nowStr,
+          selectedProgramId: progObj?.id || undefined,
+          selectedProgramName: progObj?.name || undefined,
+          programInterestRate: progObj?.interestRate,
+          programAdminFeePercent: progObj?.adminFeePercent,
+          lastStageDate: nowStr,
+          history: [
+            {
+              action: 'COMPANY_ASSIGNED',
+              timestamp: nowStr,
+              performedBy: currentUser.id,
+              performedByName: currentUser.name,
+              details: `تحويل جماعي إلى: ${compObj?.name || bulkTargetCompanyId}${progObj ? ` | برنامج (${progObj.name})` : ''}`
+            },
+            ...(app.history || [])
+          ]
+        } as any);
+      }
+      setSelectedBulkIds(new Set());
+      setBulkTargetCompanyId('');
+      setBulkTargetProgramId('');
+    } finally {
+      setIsApplyingBulk(false);
+    }
+  };
+
+  const handleBulkArchive = async () => {
+    if (selectedBulkIds.size === 0) return;
+    setIsApplyingBulk(true);
+    try {
+      for (const id of Array.from(selectedBulkIds)) {
+        await archiveApplication(id, 'أرشفة جماعية لقاعدة العملاء الذكية');
+      }
+      setSelectedBulkIds(new Set());
+    } finally {
+      setIsApplyingBulk(false);
+    }
+  };
+
   const availableStatuses = (currentUser.role === Role.ADMIN || currentUser.role === Role.SUPER_ADMIN)
     ? Object.values(ApplicationStatus)
     : companyStatuses;
@@ -981,6 +1101,25 @@ export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox'
                 <span className="font-sans">إدارة المراحل</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setMultiSelectMode(prev => {
+                  if (prev) setSelectedBulkIds(new Set());
+                  return !prev;
+                });
+              }}
+              className={`px-3.5 py-1.5 rounded-xl font-bold shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer border ${
+                multiSelectMode
+                  ? 'bg-indigo-600 text-white border-indigo-700'
+                  : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-300'
+              }`}
+              title="تحديد أكثر من طلب لتغيير المرحلة أو التحويل لشركة/برنامج أو الأرشفة دفعة واحدة"
+            >
+              <CheckSquare className="h-4 w-4" />
+              <span className="font-sans">{multiSelectMode ? `إلغاء التحديد (${selectedBulkIds.size})` : 'تحديد متعدد'}</span>
+            </button>
 
             <button
               type="button"
@@ -1603,7 +1742,17 @@ export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox'
               }`}
             >
               <div className="flex items-start justify-between gap-2 mb-2">
-                <div>
+                <div className="flex items-start gap-2">
+                  {multiSelectMode && (
+                    <input
+                      type="checkbox"
+                      checked={selectedBulkIds.has(app.id)}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={() => toggleBulkSelectId(app.id)}
+                      className="mt-1 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
+                    />
+                  )}
+                  <div>
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <p className={`font-bold text-sm ${inc.needsYellowHighlight ? 'text-amber-950' : sla.isRedAlert ? 'text-rose-800' : 'text-slate-900'}`}>{app.clientName}</p>
                     {inc.isUnknownCompany && (
@@ -1665,6 +1814,7 @@ export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox'
                       </span>
                     )}
                   </div>
+                </div>
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap justify-end shrink-0">
                   {(() => {
@@ -1784,6 +1934,17 @@ export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox'
           <table className="w-full text-xs text-right">
             <thead className="bg-slate-50/80 text-slate-500 font-semibold border-b border-slate-200/80">
               <tr>
+                {multiSelectMode && (
+                  <th className="px-4 py-3 w-10">
+                    <input
+                      type="checkbox"
+                      checked={filteredApps.length > 0 && filteredApps.every(a => selectedBulkIds.has(a.id))}
+                      onChange={toggleBulkSelectAllVisible}
+                      className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                      title="تحديد الكل"
+                    />
+                  </th>
+                )}
                 <th className="px-5 py-3">رقم الطلب</th>
                 <th className="px-5 py-3">العميل</th>
                 <th className="px-5 py-3">المبلغ (ج.م)</th>
@@ -1809,6 +1970,16 @@ export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox'
                       : 'hover:bg-slate-50/80'
                   }`}
                 >
+                  {multiSelectMode && (
+                    <td className="px-4 py-3.5" onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        checked={selectedBulkIds.has(app.id)}
+                        onChange={() => toggleBulkSelectId(app.id)}
+                        className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                      />
+                    </td>
+                  )}
                   <td className="px-5 py-3.5 font-mono text-slate-500 text-xs">
                     <div className="flex items-center gap-1.5">
                       {app.isDuplicateRequest && (
@@ -3577,6 +3748,113 @@ export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox'
               </div>
             </form>
           </div>
+        </div>
+      )}
+
+      {/* Floating Bulk Actions Bar */}
+      {multiSelectMode && selectedBulkIds.size > 0 && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white px-4 py-3 rounded-2xl shadow-2xl border border-slate-700 flex flex-wrap items-center justify-center gap-3 max-w-[96vw]" dir="rtl">
+          <div className="flex items-center gap-2 border-l border-slate-700 pl-3">
+            <span className="bg-indigo-500 text-white text-xs font-black px-2.5 py-1 rounded-full">
+              {selectedBulkIds.size}
+            </span>
+            <span className="text-xs font-bold whitespace-nowrap">طلب محدد</span>
+            <button
+              type="button"
+              onClick={toggleBulkSelectAllVisible}
+              className="text-[11px] text-sky-300 hover:text-sky-200 underline cursor-pointer"
+            >
+              تحديد الكل ({filteredApps.length})
+            </button>
+          </div>
+
+          {/* Bulk Company & Program Transfer */}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <select
+              value={bulkTargetCompanyId}
+              onChange={(e) => {
+                setBulkTargetCompanyId(e.target.value);
+                setBulkTargetProgramId('');
+              }}
+              className="bg-slate-800 border border-slate-600 rounded-xl px-2.5 py-1.5 text-xs font-bold text-white outline-none"
+            >
+              <option value="">تحويل لشركة...</option>
+              {companies.map(c => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
+
+            {bulkTargetCompanyId && (
+              <select
+                value={bulkTargetProgramId}
+                onChange={(e) => setBulkTargetProgramId(e.target.value)}
+                className="bg-slate-800 border border-slate-600 rounded-xl px-2.5 py-1.5 text-xs font-bold text-white outline-none"
+              >
+                <option value="">-- برنامج التمويل --</option>
+                {(financingPrograms || [])
+                  .filter(p => p.companyId === bulkTargetCompanyId && p.active !== false)
+                  .map(p => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+              </select>
+            )}
+
+            <button
+              type="button"
+              disabled={!bulkTargetCompanyId || isApplyingBulk}
+              onClick={handleBulkCompanyProgramChange}
+              className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-bold px-3 py-1.5 rounded-xl cursor-pointer"
+            >
+              تحويل
+            </button>
+          </div>
+
+          {/* Bulk Stage Change */}
+          <div className="flex items-center gap-1.5">
+            <select
+              value={bulkTargetStage}
+              onChange={(e) => setBulkTargetStage(e.target.value)}
+              className="bg-slate-800 border border-slate-600 rounded-xl px-2.5 py-1.5 text-xs font-bold text-white outline-none"
+            >
+              <option value="">تغيير المرحلة...</option>
+              {workflowStages.map(st => (
+                <option key={st.key} value={st.key}>{st.label}</option>
+              ))}
+              {!workflowStages.some(s => s.key === ApplicationStatus.ARCHIVED) && (
+                <option value={ApplicationStatus.ARCHIVED}>أرشيف (قاعدة العملاء الذكية)</option>
+              )}
+            </select>
+            <button
+              type="button"
+              disabled={!bulkTargetStage || isApplyingBulk}
+              onClick={handleBulkStageChange}
+              className="bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-xs font-bold px-3 py-1.5 rounded-xl cursor-pointer"
+            >
+              تطبيق
+            </button>
+          </div>
+
+          {/* Bulk Archive */}
+          <button
+            type="button"
+            disabled={isApplyingBulk}
+            onClick={handleBulkArchive}
+            className="bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-white text-xs font-bold px-3 py-1.5 rounded-xl cursor-pointer"
+          >
+            أرشفة لقاعدة العملاء
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedBulkIds(new Set());
+              setMultiSelectMode(false);
+            }}
+            className="p-1.5 hover:bg-slate-700 rounded-full text-slate-300 cursor-pointer"
+            title="إغلاق"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
       )}
     </div>
