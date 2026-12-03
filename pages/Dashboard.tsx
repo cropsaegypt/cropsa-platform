@@ -299,9 +299,9 @@ export const Dashboard: React.FC = () => {
                    {stats.rankingData.map((user, idx) => (
                       <tr key={user.id} className="hover:bg-slate-50/80 transition-colors">
                          <td className="px-4 py-3 font-bold text-slate-900">#{idx + 1}</td>
-                         <td className="px-4 py-3 font-semibold text-slate-800">{user.name}</td>
+                         <td className="px-4 py-3 font-semibold text-slate-800"><button type="button" onClick={() => setNavigation({ page: 'applications', subTab: 'rep:' + user.name })} className="hover:text-emerald-700 hover:underline">{user.name}</button></td>
                          <td className="px-4 py-3 text-slate-500">{user.role === Role.SUPPLIER ? 'مورد' : 'مندوب'}</td>
-                         <td className="px-4 py-3 font-bold text-emerald-700 tabular-nums">{user.totalApps}</td>
+                         <td className="px-4 py-3 font-bold text-emerald-700 tabular-nums"><button type="button" onClick={() => setNavigation({ page: 'applications', subTab: 'rep:' + user.name })} className="underline hover:text-emerald-900" title="عرض طلبات هذا الموظف">{user.totalApps}</button></td>
                          <td className="px-4 py-3 text-emerald-600 font-medium tabular-nums">{user.approvedApps}</td>
                          <td className="px-4 py-3 font-mono font-medium text-slate-700 tabular-nums">{user.totalVolume.toLocaleString()}</td>
                       </tr>
