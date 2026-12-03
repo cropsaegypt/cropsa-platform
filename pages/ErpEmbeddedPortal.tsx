@@ -257,13 +257,22 @@ export const ErpEmbeddedPortal: React.FC = () => {
     return null;
   }, [clients, clientNationalId, phoneNumber]);
 
+  const isErpOriginatedApp = (app: Application): boolean => {
+    return (
+      app.source === 'ERP' ||
+      String(app.id || '').startsWith('erp_') ||
+      String(app.salesmanId || '').startsWith('erp_')
+    );
+  };
+
   const visibleCases = useMemo(() => {
-    if (isAdminInErp) return applications;
+    const erpOnly = applications.filter(isErpOriginatedApp);
+    if (isAdminInErp) return erpOnly;
     const norm = (s?: string) => (s || '').trim().toLowerCase();
     const myName = norm(repName);
     const erpPrefixedId = repId ? (repId.startsWith('erp_') ? repId : `erp_${repId}`) : '';
     const rawId = repId ? (repId.startsWith('erp_') ? repId.slice(4) : repId) : '';
-    return applications.filter(app => {
+    return erpOnly.filter(app => {
       if (repId && (
         app.salesmanId === repId ||
         app.salesmanId === erpPrefixedId ||
@@ -399,7 +408,8 @@ export const ErpEmbeddedPortal: React.FC = () => {
         assignedCompanyIds: [],
         isUnknownCompany: true,
         isDuplicateRequest: duplicateExistingApps.length > 0,
-        duplicateOfAppId: duplicateExistingApps[0]?.id
+        duplicateOfAppId: duplicateExistingApps[0]?.id,
+        source: 'ERP'
       });
 
       setSubmitSuccess(`تم إرسال طلب العميل (${selectedErpCustomer.name}) بنجاح بمرحلة "${getStageLabel(firstStage)}" ✅`);

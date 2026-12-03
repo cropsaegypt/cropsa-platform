@@ -719,6 +719,7 @@ export interface Application {
   // Duplicate request tracking
   isDuplicateRequest?: boolean;
   duplicateOfAppId?: string;
+  source?: 'ERP' | 'PORTAL' | string;
 
   // Branch Transfer Request (requested by Branch Manager to relocate case)
   branchTransferRequest?: {
