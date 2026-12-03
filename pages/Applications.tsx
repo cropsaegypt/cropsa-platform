@@ -399,7 +399,7 @@ export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox'
 
   const filteredApps = applications.filter(app => {
     // Exclude archived applications from active financing requests (they live in Smart Client DB)
-    if (app.isArchived || app.status === ApplicationStatus.ARCHIVED) {
+    if ((app.isArchived || app.status === ApplicationStatus.ARCHIVED) && filterStatus !== ApplicationStatus.ARCHIVED) {
       return false;
     }
 
@@ -720,7 +720,7 @@ export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox'
       }
 
       if (stageChanged || updateStageStatus === ApplicationStatus.REJECTED || updateStageStatus === ApplicationStatus.APPROVED) {
-        updates.status = updateStageStatus;
+        updates.status = updateStageStatus; if (selectedApp.isArchived && updateStageStatus !== ApplicationStatus.ARCHIVED) { updates.isArchived = false; (updates as any).archivedAt = null; (updates as any).archivedReason = null; }
       }
 
       if (updateStageStatus === ApplicationStatus.REJECTED) {
@@ -1362,7 +1362,7 @@ export const Applications: React.FC<{ initialStandaloneView?: 'agenda' | 'inbox'
                 <option value={ApplicationStatus.AMOUNT_TRANSFERRED}>تم صرف المبلغ ({applications.filter(a => a.status === ApplicationStatus.AMOUNT_TRANSFERRED).length})</option>
                 <option value={ApplicationStatus.REJECTED}>مرفوض ({applications.filter(a => a.status === ApplicationStatus.REJECTED).length})</option>
                 <option value={ApplicationStatus.CANCELLED_BY_CLIENT}>إلغاء من العميل ({applications.filter(a => a.status === ApplicationStatus.CANCELLED_BY_CLIENT).length})</option>
-                <option value={ApplicationStatus.PENDING_ADMIN}>بانتظار توجيه الأدمن ({applications.filter(a => a.status === ApplicationStatus.PENDING_ADMIN).length})</option>
+                <option value={ApplicationStatus.ARCHIVED}>الأرشيف ({applications.filter(a => a.status === ApplicationStatus.ARCHIVED).length})</option><option value={ApplicationStatus.PENDING_ADMIN}>بانتظار توجيه الأدمن ({applications.filter(a => a.status === ApplicationStatus.PENDING_ADMIN).length})</option>
                 {workflowStages.filter(st => ![ApplicationStatus.RECEIVED, ApplicationStatus.APPROVED, ApplicationStatus.PAPER_REVIEW, ApplicationStatus.ISCORE_CHECK, ApplicationStatus.FIELD_INVESTIGATION, ApplicationStatus.CONTRACT_SIGNING, ApplicationStatus.AMOUNT_TRANSFERRED, ApplicationStatus.REJECTED, ApplicationStatus.CANCELLED_BY_CLIENT, ApplicationStatus.PENDING_ADMIN].includes(st.key as ApplicationStatus)).map(st => (
                   <option key={st.key} value={st.key}>{st.label} ({applications.filter(a => a.status === st.key).length})</option>
                 ))}
