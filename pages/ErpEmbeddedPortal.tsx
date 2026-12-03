@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   FilePlus2,
   ListChecks,
@@ -23,7 +23,9 @@ import {
   Filter,
   Trash2,
   LayoutGrid,
-  Columns
+  Columns,
+  ChevronRight,
+  ChevronLeft
 } from 'lucide-react';
 import { useStore } from '../context/Store';
 import { Application, ApplicationDocument, ApplicationStatus, STATUS_ARABIC } from '../types';
@@ -106,6 +108,10 @@ export const ErpEmbeddedPortal: React.FC = () => {
   const [trackerUpdateFilter, setTrackerUpdateFilter] = useState<'ALL' | 'UPDATED' | 'STALE'>('ALL');
   const [trackerRepFilter, setTrackerRepFilter] = useState<string>('ALL');
   const [trackerViewMode, setTrackerViewMode] = useState<'kanban' | 'grid'>('kanban');
+  const kanbanScrollRef = useRef<HTMLDivElement>(null);
+  const isDraggingKanban = useRef(false);
+  const dragStartX = useRef(0);
+  const dragStartScrollLeft = useRef(0);
 
   const [selectedCase, setSelectedCase] = useState<Application | null>(null);
   const [previewDoc, setPreviewDoc] = useState<ApplicationDocument | null>(null);
@@ -482,8 +488,8 @@ export const ErpEmbeddedPortal: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 p-3 sm:p-5" dir="rtl">
-      <div className="max-w-6xl mx-auto space-y-4">
+    <div className="min-h-screen bg-slate-50 text-slate-900 p-2 sm:p-3" dir="rtl">
+      <div className="w-full space-y-3">
         {/* Top Bar */}
         <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -1038,15 +1044,76 @@ export const ErpEmbeddedPortal: React.FC = () => {
                 );
 
                 return (
-                  <div className="flex gap-4 overflow-x-auto pb-4 items-start" dir="rtl">
-                    {activeStages.map(stageKey => {
-                      const stageApps = filteredTrackerCases.filter(a => a.status === stageKey);
-                      const stageTotal = stageApps.reduce((s, a) => s + (Number(a.approvedAmount || a.requestedAmount) || 0), 0);
-                      return (
-                        <div
-                          key={stageKey}
-                          className="min-w-[300px] max-w-[320px] shrink-0 bg-slate-100/90 border border-slate-200 rounded-2xl flex flex-col max-h-[68vh]"
+                  <div className="space-y-2.5" dir="rtl">
+                    {/* Pipeline Quick Navigation Bar */}
+                    <div className="bg-white border border-slate-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2 shadow-2xs">
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => kanbanScrollRef.current?.scrollBy({ left: 320, behavior: 'smooth' })}
+                          className="p-1.5 bg-slate-100 hover:bg-emerald-100 text-slate-700 hover:text-emerald-800 rounded-lg border border-slate-200 cursor-pointer"
+                          title="تحريك لليمين"
                         >
+                          <ChevronRight className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => kanbanScrollRef.current?.scrollBy({ left: -320, behavior: 'smooth' })}
+                          className="p-1.5 bg-slate-100 hover:bg-emerald-100 text-slate-700 hover:text-emerald-800 rounded-lg border border-slate-200 cursor-pointer"
+                          title="تحريك لليسار"
+                        >
+                          <ChevronLeft className="h-4 w-4" />
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-1.5 overflow-x-auto py-0.5 flex-1">
+                        {activeStages.map(stKey => {
+                          const cnt = filteredTrackerCases.filter(a => a.status === stKey).length;
+                          return (
+                            <button
+                              key={stKey}
+                              type="button"
+                              onClick={() => {
+                                const el = document.getElementById(`kanban-col-${stKey}`);
+                                el?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 text-[11px] font-bold text-slate-700 hover:text-emerald-900 whitespace-nowrap flex items-center gap-1.5 cursor-pointer transition-colors"
+                            >
+                              <span>{getStageLabel(stKey)}</span>
+                              <span className="bg-emerald-100 text-emerald-800 px-1.5 py-0.2 rounded-full text-[10px] font-black">{cnt}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div
+                      ref={kanbanScrollRef}
+                      onMouseDown={(e) => {
+                        if ((e.target as HTMLElement).closest('[data-kanban-card]')) return;
+                        if (!kanbanScrollRef.current) return;
+                        isDraggingKanban.current = true;
+                        dragStartX.current = e.pageX;
+                        dragStartScrollLeft.current = kanbanScrollRef.current.scrollLeft;
+                      }}
+                      onMouseMove={(e) => {
+                        if (!isDraggingKanban.current || !kanbanScrollRef.current) return;
+                        e.preventDefault();
+                        const dx = e.pageX - dragStartX.current;
+                        kanbanScrollRef.current.scrollLeft = dragStartScrollLeft.current - dx;
+                      }}
+                      onMouseUp={() => { isDraggingKanban.current = false; }}
+                      onMouseLeave={() => { isDraggingKanban.current = false; }}
+                      className="flex gap-3 overflow-x-auto pb-3 items-start cursor-grab active:cursor-grabbing select-none"
+                    >
+                      {activeStages.map(stageKey => {
+                        const stageApps = filteredTrackerCases.filter(a => a.status === stageKey);
+                        const stageTotal = stageApps.reduce((s, a) => s + (Number(a.approvedAmount || a.requestedAmount) || 0), 0);
+                        return (
+                          <div
+                            id={`kanban-col-${stageKey}`}
+                            key={stageKey}
+                            className="w-[270px] sm:w-[290px] shrink-0 bg-slate-100/90 border border-slate-200 rounded-2xl flex flex-col h-[calc(100vh-280px)] min-h-[440px]"
+                          >
                           <div className="p-3.5 border-b border-slate-200 bg-white rounded-t-2xl flex items-center justify-between gap-2">
                             <div className="min-w-0">
                               <h4 className="font-black text-xs text-slate-900 truncate">
@@ -1075,6 +1142,7 @@ export const ErpEmbeddedPortal: React.FC = () => {
                               return (
                                 <div
                                   key={app.id}
+                                  data-kanban-card="true"
                                   onClick={() => setSelectedCase(app)}
                                   className={`p-3 rounded-xl border transition-all cursor-pointer shadow-2xs hover:shadow-md space-y-2 ${cardColor}`}
                                 >
@@ -1120,6 +1188,7 @@ export const ErpEmbeddedPortal: React.FC = () => {
                         </div>
                       );
                     })}
+                    </div>
                   </div>
                 );
               })()
