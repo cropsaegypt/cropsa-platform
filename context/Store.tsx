@@ -614,12 +614,20 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     { id: 'stg_13', key: ApplicationStatus.ARCHIVED, label: 'أرشيف (قاعدة العملاء الذكية)', color: 'slate', order: 13, isFinal: true }
   ];
 
+  const withReceivedStage = (list: WorkflowStageConfig[]): WorkflowStageConfig[] => {
+    if (list.some(s => s.key === ApplicationStatus.RECEIVED)) return list;
+    const i = list.findIndex(s => s.key === ApplicationStatus.COMPANY_FOLLOW_UP);
+    const copy = [...list];
+    copy.splice(i >= 0 ? i + 1 : copy.length, 0, { id: 'stg_3a', key: ApplicationStatus.RECEIVED, label: 'طلب مستلم', color: 'sky', order: 0 });
+    return copy.map((s, idx) => ({ ...s, order: idx + 1 }));
+  };
+
   const [workflowStages, setWorkflowStages] = useState<WorkflowStageConfig[]>(() => {
     try {
       const saved = localStorage.getItem('cropsa_workflow_stages');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) return withReceivedStage(parsed);
       }
     } catch {}
     return DEFAULT_WORKFLOW_STAGE_CONFIGS;
@@ -1083,7 +1091,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         ]);
 
         if (workflowStagesRes?.data?.data && Array.isArray(workflowStagesRes.data.data) && workflowStagesRes.data.data.length > 0 && isMounted) {
-          setWorkflowStages(workflowStagesRes.data.data);
+          setWorkflowStages(withReceivedStage(workflowStagesRes.data.data));
           try { localStorage.setItem('cropsa_workflow_stages', JSON.stringify(workflowStagesRes.data.data)); } catch {}
         }
         if (appQuestionsRes?.data?.data && Array.isArray(appQuestionsRes.data.data) && isMounted) {
